@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
+  OAuthProvider,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -163,8 +164,29 @@ export async function signInWithGoogle(): Promise<User> {
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  return result.user;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
+}
+
+export async function signInWithApple(): Promise<User> {
+  if (!auth) {
+    throw new Error(
+      'Cloud sync is not configured yet for this web deployment.'
+    );
+  }
+  const provider = new OAuthProvider('apple.com');
+  provider.addScope('email');
+  provider.addScope('name');
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err) {
+    throw new Error(mapFirebaseAuthError(err));
+  }
 }
 
 function mapFirebaseAuthError(err: unknown): string {
@@ -179,10 +201,17 @@ function mapFirebaseAuthError(err: unknown): string {
       return 'Invalid username/email or password.';
     case 'auth/email-already-in-use':
       return 'That username or email is already registered. Try signing in.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in method.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in window was closed before completing.';
+    case 'auth/popup-blocked':
+      return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
     case 'auth/operation-not-allowed':
-      return 'Enable Email/Password sign-in in Firebase Console → Authentication → Sign-in method.';
+      return 'This sign-in provider is not enabled in Firebase Authentication yet.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/network-request-failed':
@@ -250,6 +279,28 @@ export async function signOutGoogle(): Promise<void> {
   await fbSignOut(auth);
 }
 
+function safeNonNeg(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+const VALID_WEEKLY_OFF = new Set(['FRIDAY', 'SATURDAY', 'SUNDAY']);
+const VALID_ABSENT_RULES = new Set([
+  'BASIC_CYCLE_DAYS',
+  'BASIC_30_DAYS',
+  'GROSS_CYCLE_DAYS',
+  'GROSS_30_DAYS',
+]);
+const VALID_ATTENDANCE_STATUS = new Set([
+  'PRESENT',
+  'FRIDAY',
+  'HOLIDAY',
+  'COFF',
+  'BASIC_ABSENT',
+  'LATE',
+]);
+const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,20}$/;
+
 export async function pushDataToFirestore(
   uid: string,
   config: PayrollConfig,
@@ -269,31 +320,39 @@ export async function pushDataToFirestore(
     const allowanceMode = `${config.transportMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY'}|${
       config.foodMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY'
     }`;
+    const cycleStartDay = Math.max(
+      1,
+      Math.min(28, Math.round(safeNonNeg(config.cycleStartDay) || 1))
+    );
     const configPayload: Record<string, unknown> = {
       userId: uid,
-      companyName: config.companyName.slice(0, 100),
-      employeeName: config.employeeName.slice(0, 100),
-      employeeId: config.employeeId.slice(0, 60),
-      designation: config.designation.slice(0, 100),
-      currencySymbol: (config.currencySymbol || '৳').slice(0, 8),
-      basicSalary: Math.max(0, config.basicSalary),
-      houseRent: Math.max(0, config.houseRent),
-      medicalAllowance: Math.max(0, config.medicalAllowance),
-      otherAllowance: Math.max(0, config.otherFixedAllowance),
-      attendanceBonus: Math.max(0, config.attendanceBonus),
-      otRate: Math.max(0, getEffectiveOtRate(config)),
-      otDivisor: Math.max(0, config.otDivisor),
-      transportRate: Math.max(0, config.transportRate),
-      foodRate: Math.max(0, config.foodRate),
+      companyName: String(config.companyName || '').slice(0, 100),
+      employeeName: String(config.employeeName || '').slice(0, 100),
+      employeeId: String(config.employeeId || '').slice(0, 60),
+      designation: String(config.designation || '').slice(0, 100),
+      currencySymbol: String(config.currencySymbol || '').trim().slice(0, 8) || '৳',
+      basicSalary: safeNonNeg(config.basicSalary),
+      houseRent: safeNonNeg(config.houseRent),
+      medicalAllowance: safeNonNeg(config.medicalAllowance),
+      otherAllowance: safeNonNeg(config.otherFixedAllowance),
+      attendanceBonus: safeNonNeg(config.attendanceBonus),
+      otRate: safeNonNeg(getEffectiveOtRate(config)),
+      otDivisor: safeNonNeg(config.otDivisor),
+      transportRate: safeNonNeg(config.transportRate),
+      foodRate: safeNonNeg(config.foodRate),
       allowanceMode,
-      cycleStartDay: Math.max(1, Math.min(28, Math.round(config.cycleStartDay))),
-      weeklyOffDay: config.weeklyOffDay,
-      absentRule: config.absentRule,
-      taxPercent: Math.max(0, Math.min(60, config.taxPercent)),
-      fixedDeduction: Math.max(0, config.fixedDeduction),
+      cycleStartDay,
+      weeklyOffDay: VALID_WEEKLY_OFF.has(config.weeklyOffDay)
+        ? config.weeklyOffDay
+        : 'FRIDAY',
+      absentRule: VALID_ABSENT_RULES.has(config.absentRule)
+        ? config.absentRule
+        : 'BASIC_CYCLE_DAYS',
+      taxPercent: Math.max(0, Math.min(60, safeNonNeg(config.taxPercent))),
+      fixedDeduction: safeNonNeg(config.fixedDeduction),
       updatedAt: serverTimestamp(),
     };
-    if (existingSnap.exists()) {
+    if (existingSnap.exists() && existingSnap.data().createdAt) {
       configPayload.createdAt = existingSnap.data().createdAt;
     } else {
       configPayload.createdAt = serverTimestamp();
@@ -305,33 +364,43 @@ export async function pushDataToFirestore(
 
   // 2. Payslips
   for (const slip of payslips) {
-    const slipId = `month_${slip.monthOrder}`;
+    const monthOrder = Math.max(
+      200001,
+      Math.min(210012, Math.round(safeNonNeg(slip.monthOrder) || 202601))
+    );
+    const slipId = `month_${monthOrder}`;
     const slipPath = `users/${uid}/payslips/${slipId}`;
     try {
       const ref = doc(db, 'users', uid, 'payslips', slipId);
       const existingSnap = await getDoc(ref);
       const payload: Record<string, unknown> = {
         userId: uid,
-        slipNumber: slip.slipNumber.slice(0, 60),
-        monthOrder: Math.round(slip.monthOrder),
-        monthLabel: slip.monthTitle.slice(0, 60),
-        periodStart: slip.periodStart.slice(0, 30),
-        periodEnd: slip.periodEnd.slice(0, 30),
-        cycleCalendarDays: Math.max(28, Math.min(31, Math.round(slip.cycleCalendarDays))),
-        workingDays: Math.max(0, slip.workingDays),
-        basicAbsentDays: Math.max(0, slip.absentDays),
-        fridayDays: Math.max(0, slip.weeklyOffDays),
-        holidayDays: Math.max(0, slip.holidayDays),
-        cOffDays: Math.max(0, slip.cOffDays),
-        otHours: Math.max(0, slip.otHours),
-        grossEarnings: Math.max(0, slip.grossEarnings),
-        absentDeduction: Math.max(0, slip.totalDeductions),
-        netPayable: Math.max(0, slip.netPayable),
+        slipNumber:
+          String(slip.slipNumber || '').trim().slice(0, 60) || `PAY/${monthOrder}`,
+        monthOrder,
+        monthLabel:
+          String(slip.monthTitle || '').trim().slice(0, 60) || String(monthOrder),
+        periodStart: String(slip.periodStart || '').slice(0, 30),
+        periodEnd: String(slip.periodEnd || '').slice(0, 30),
+        cycleCalendarDays: Math.max(
+          28,
+          Math.min(31, Math.round(safeNonNeg(slip.cycleCalendarDays) || 30))
+        ),
+        workingDays: safeNonNeg(slip.workingDays),
+        basicAbsentDays: safeNonNeg(slip.absentDays),
+        fridayDays: safeNonNeg(slip.weeklyOffDays),
+        holidayDays: safeNonNeg(slip.holidayDays),
+        cOffDays: safeNonNeg(slip.cOffDays),
+        otHours: safeNonNeg(slip.otHours),
+        grossEarnings: safeNonNeg(slip.grossEarnings),
+        absentDeduction: safeNonNeg(slip.totalDeductions),
+        netPayable: safeNonNeg(slip.netPayable),
         updatedAt: serverTimestamp(),
       };
-      payload.createdAt = existingSnap.exists()
-        ? existingSnap.data().createdAt
-        : serverTimestamp();
+      payload.createdAt =
+        existingSnap.exists() && existingSnap.data().createdAt
+          ? existingSnap.data().createdAt
+          : serverTimestamp();
       await setDoc(ref, payload);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, slipPath);
@@ -340,7 +409,7 @@ export async function pushDataToFirestore(
 
   // 3. Pending deleted payslips
   for (const monthOrder of pendingDeletedMonths) {
-    const slipId = `month_${monthOrder}`;
+    const slipId = `month_${Math.round(monthOrder)}`;
     const slipPath = `users/${uid}/payslips/${slipId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'payslips', slipId));
@@ -350,7 +419,9 @@ export async function pushDataToFirestore(
   }
 
   // 4. Attendance days in chunks of 400
-  const days = Object.values(attendance);
+  const days = Object.values(attendance).filter(
+    (d) => typeof d.dateKey === 'string' && VALID_DOC_ID_RE.test(d.dateKey)
+  );
   const chunkSize = 400;
   for (let i = 0; i < days.length; i += chunkSize) {
     const slice = days.slice(i, i + chunkSize);
@@ -363,11 +434,14 @@ export async function pushDataToFirestore(
         const payload: Record<string, unknown> = {
           userId: uid,
           dateKey: day.dateKey.slice(0, 20),
-          status: day.status,
-          otHours: Math.max(0, Math.min(24, day.otHours)),
-          note: (day.note || '').slice(0, 300),
+          status: VALID_ATTENDANCE_STATUS.has(day.status) ? day.status : 'PRESENT',
+          otHours: Math.max(0, Math.min(24, safeNonNeg(day.otHours))),
+          note: String(day.note || '').slice(0, 300),
           updatedAt: serverTimestamp(),
-          createdAt: snap.exists() ? snap.data().createdAt : serverTimestamp(),
+          createdAt:
+            snap.exists() && snap.data().createdAt
+              ? snap.data().createdAt
+              : serverTimestamp(),
         };
         batch.set(ref, payload);
       }

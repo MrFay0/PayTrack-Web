@@ -47,6 +47,7 @@ import {
   pullDataFromFirestore,
   pushDataToFirestore,
   registerWithCredentials,
+  signInWithApple,
   signInWithCredentials,
   signInWithGoogle,
   signOutGoogle,
@@ -527,6 +528,16 @@ export function App() {
     showToast('Signed in with Google');
   }, [showToast]);
 
+  const handleSignInApple = useCallback(async () => {
+    const signedInUser = await signInWithApple();
+    clearLocalSession();
+    setLocalAccount(null);
+    setCloudStatus(
+      `Signed in as ${signedInUser.email || signedInUser.displayName || 'Apple Account'}`
+    );
+    showToast('Signed in with Apple');
+  }, [showToast]);
+
   const handleSignInPassword = useCallback(
     async (identifier: string, password: string) => {
       if (isFirebaseConfigured) {
@@ -715,6 +726,7 @@ export function App() {
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((prev) => !prev)}
         onSignInGoogle={handleSignInGoogle}
+        onSignInApple={handleSignInApple}
         onSignInPassword={handleSignInPassword}
         onRegisterPassword={handleRegisterPassword}
       />
@@ -840,6 +852,15 @@ export function App() {
                   err instanceof Error
                     ? err.message
                     : 'Google Sign-In cancelled or failed'
+                );
+              });
+            }}
+            onSignInApple={() => {
+              void handleSignInApple().catch((err) => {
+                setCloudStatus(
+                  err instanceof Error
+                    ? err.message
+                    : 'Apple Sign-In cancelled or failed'
                 );
               });
             }}

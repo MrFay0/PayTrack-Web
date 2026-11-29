@@ -12,3 +12,9 @@ local.properties
 *-debug.log
 firestore-debug.log
 firebase-debug.log
+node_modules/
+dist/
+dev-dist/
+.build-outputs/
+*.apk
+

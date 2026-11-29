@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +71,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.CoroutineScope
@@ -420,6 +422,103 @@ fun GoogleSignInButton(
     }
 }
 
+fun onAppleSignInClicked(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit = {}
+) {
+    val activity = context.findActivity()
+    if (activity == null) {
+        onAuthError("Unable to start Apple Sign-In from this screen.")
+        return
+    }
+    val provider = OAuthProvider.newBuilder("apple.com")
+        .setScopes(listOf("email", "name"))
+        .build()
+
+    val pendingTask = Firebase.auth.pendingAuthResult
+    if (pendingTask != null) {
+        pendingTask
+            .addOnSuccessListener { onAuthSuccess() }
+            .addOnFailureListener { e ->
+                Log.w("Auth", "Pending Apple Sign-In failed", e)
+                onAuthError(friendlyAuthError(e))
+            }
+        return
+    }
+
+    Firebase.auth
+        .startActivityForSignInWithProvider(activity, provider)
+        .addOnSuccessListener {
+            onAuthSuccess()
+        }
+        .addOnFailureListener { e ->
+            val msg = e.localizedMessage.orEmpty()
+            if (msg.contains("cancel", ignoreCase = true)) {
+                onAuthCancelled()
+            } else {
+                Log.w("Auth", "Apple Sign-In failed", e)
+                onAuthError(friendlyAuthError(e))
+            }
+        }
+}
+
+@Composable
+fun AppleSignInButton(
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var isLoading by remember { mutableStateOf(false) }
+
+    Button(
+        onClick = {
+            onAuthError("")
+            isLoading = true
+            onAppleSignInClicked(
+                context = context,
+                onAuthSuccess = {
+                    isLoading = false
+                    onAuthSuccess()
+                },
+                onAuthError = { msg ->
+                    isLoading = false
+                    onAuthError(msg)
+                },
+                onAuthCancelled = {
+                    isLoading = false
+                }
+            )
+        },
+        enabled = !isLoading,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.onBackground,
+            contentColor = MaterialTheme.colorScheme.background
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("apple_sign_in_button")
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = MaterialTheme.colorScheme.background,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Text(
+                text = "Continue with Apple",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
 @Composable
 fun AuthScreen(onAuthSuccess: () -> Unit) {
     val context = LocalContext.current
@@ -520,6 +619,11 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 }
 
                 GoogleSignInButton(
+                    onAuthSuccess = onAuthSuccess,
+                    onAuthError = { msg -> errorMessage = msg }
+                )
+
+                AppleSignInButton(
                     onAuthSuccess = onAuthSuccess,
                     onAuthError = { msg -> errorMessage = msg }
                 )

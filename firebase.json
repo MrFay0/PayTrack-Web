@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-paytrack-9932022d-82bd-46b0-b615-19bfc4d63a77",
+      "database": "ai-studio-paytrack-6bbb6481-d969-48c4-b853-cf8d24e597a6",
       "rules": "firestore.rules"
     }
   ],

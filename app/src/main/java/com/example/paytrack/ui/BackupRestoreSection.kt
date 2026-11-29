@@ -112,7 +112,7 @@ fun BackupRestoreTab(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Your payslips, salary settings, and calendar are cached locally so the app loads instantly offline. Sign in with a username & password or Google to enable automatic cloud sync.",
+                        text = "Your payslips, salary settings, and calendar are cached locally so the app loads instantly offline. Sign in with a username & password, Google, or Apple to enable automatic cloud sync.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -145,6 +145,14 @@ fun BackupRestoreTab(
                     }
 
                     GoogleSignInButton(
+                        onAuthSuccess = {
+                            authError = null
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg -> authError = msg }
+                    )
+
+                    AppleSignInButton(
                         onAuthSuccess = {
                             authError = null
                             onAuthSuccess()
