@@ -17,4 +17,6 @@ dist/
 dev-dist/
 .build-outputs/
 *.apk
+.env.local
+firebase-applet-config.json
 

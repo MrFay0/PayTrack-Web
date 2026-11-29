@@ -69,14 +69,39 @@ interface FirebaseAppletConfig {
   firestoreDatabaseId?: string;
 }
 
-// Dynamically detect firebase-applet-config.json if provisioned for web
+// Support VITE_FIREBASE_* env vars (for GitHub Pages / CI secrets) or firebase-applet-config.json (for AI Studio)
 const configModules = import.meta.glob<FirebaseAppletConfig>(
   '/firebase-applet-config.json',
   { eager: true, import: 'default' }
 );
 
+const envConfig: FirebaseAppletConfig | null =
+  import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID
+    ? {
+        apiKey: String(import.meta.env.VITE_FIREBASE_API_KEY).trim(),
+        authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
+          ? String(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN).trim()
+          : `${String(import.meta.env.VITE_FIREBASE_PROJECT_ID).trim()}.firebaseapp.com`,
+        projectId: String(import.meta.env.VITE_FIREBASE_PROJECT_ID).trim(),
+        storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET
+          ? String(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET).trim()
+          : undefined,
+        messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID
+          ? String(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID).trim()
+          : undefined,
+        appId: import.meta.env.VITE_FIREBASE_APP_ID
+          ? String(import.meta.env.VITE_FIREBASE_APP_ID).trim()
+          : undefined,
+        firestoreDatabaseId: import.meta.env.VITE_FIREBASE_DATABASE_ID
+          ? String(import.meta.env.VITE_FIREBASE_DATABASE_ID).trim()
+          : undefined,
+      }
+    : null;
+
 const rawConfig: FirebaseAppletConfig | null =
-  Object.values(configModules)[0] || null;
+  envConfig || Object.values(configModules)[0] || null;
+
+export const firebaseProjectId = rawConfig?.projectId || null;
 
 export const isFirebaseConfigured = Boolean(
   rawConfig &&
@@ -211,7 +236,18 @@ function mapFirebaseAuthError(err: unknown): string {
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
     case 'auth/operation-not-allowed':
-      return 'This sign-in provider is not enabled in Firebase Authentication yet.';
+      return firebaseProjectId
+        ? `This sign-in provider is not enabled yet in Firebase project "${firebaseProjectId}". Enable it under Authentication → Sign-in method.`
+        : 'This sign-in provider is not enabled in Firebase Authentication yet.';
+    case 'auth/unauthorized-domain': {
+      const host =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'this domain';
+      return firebaseProjectId
+        ? `"${host}" is not authorized in Firebase project "${firebaseProjectId}". Add it under Authentication → Settings → Authorized domains.`
+        : `"${host}" is not authorized in Firebase. Add it under Authentication → Settings → Authorized domains.`;
+    }
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/network-request-failed':
