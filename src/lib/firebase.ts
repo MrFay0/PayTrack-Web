@@ -118,9 +118,11 @@ if (isFirebaseConfigured && rawConfig) {
   try {
     app = initializeApp(rawConfig);
     authInstance = getAuth(app);
-    dbInstance = rawConfig.firestoreDatabaseId
-      ? getFirestore(app, rawConfig.firestoreDatabaseId)
-      : getFirestore(app);
+    const cleanDbId = rawConfig.firestoreDatabaseId?.trim();
+    dbInstance =
+      cleanDbId && cleanDbId !== '(default)'
+        ? getFirestore(app, cleanDbId)
+        : getFirestore(app);
   } catch (err) {
     console.error('Firebase initialization failed:', err);
   }
@@ -348,10 +350,10 @@ export async function pushDataToFirestore(
     throw new Error('Firebase Firestore is not configured.');
   }
 
-  // 1. Config document
-  const configPath = `users/${uid}/config/main`;
+  // 1. Config document (shared path with Android: users/{uid}/config/default)
+  const configPath = `users/${uid}/config/default`;
   try {
-    const configRef = doc(db, 'users', uid, 'config', 'main');
+    const configRef = doc(db, 'users', uid, 'config', 'default');
     const existingSnap = await getDoc(configRef);
     const allowanceMode = `${config.transportMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY'}|${
       config.foodMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY'
@@ -398,13 +400,13 @@ export async function pushDataToFirestore(
     handleFirestoreError(error, OperationType.WRITE, configPath);
   }
 
-  // 2. Payslips
+  // 2. Payslips (shared ID format with Android: slip_{monthOrder})
   for (const slip of payslips) {
     const monthOrder = Math.max(
       200001,
       Math.min(210012, Math.round(safeNonNeg(slip.monthOrder) || 202601))
     );
-    const slipId = `month_${monthOrder}`;
+    const slipId = `slip_${monthOrder}`;
     const slipPath = `users/${uid}/payslips/${slipId}`;
     try {
       const ref = doc(db, 'users', uid, 'payslips', slipId);
@@ -443,18 +445,22 @@ export async function pushDataToFirestore(
     }
   }
 
-  // 3. Pending deleted payslips
+  // 3. Pending deleted payslips (delete both Android slip_ and legacy web month_ IDs)
   for (const monthOrder of pendingDeletedMonths) {
-    const slipId = `month_${Math.round(monthOrder)}`;
+    const rounded = Math.round(monthOrder);
+    const slipId = `slip_${rounded}`;
     const slipPath = `users/${uid}/payslips/${slipId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'payslips', slipId));
+      await deleteDoc(doc(db, 'users', uid, 'payslips', `month_${rounded}`)).catch(
+        () => {}
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, slipPath);
     }
   }
 
-  // 4. Attendance days in chunks of 400
+  // 4. Attendance days in chunks of 400 (shared ID format with Android: day_{dateKey})
   const days = Object.values(attendance).filter(
     (d) => typeof d.dateKey === 'string' && VALID_DOC_ID_RE.test(d.dateKey)
   );
@@ -465,7 +471,8 @@ export async function pushDataToFirestore(
     const dayPath = `users/${uid}/attendance_days`;
     try {
       for (const day of slice) {
-        const ref = doc(db, 'users', uid, 'attendance_days', day.dateKey);
+        const docId = `day_${day.dateKey}`;
+        const ref = doc(db, 'users', uid, 'attendance_days', docId);
         const snap = await getDoc(ref);
         const payload: Record<string, unknown> = {
           userId: uid,
@@ -506,9 +513,12 @@ export async function pullDataFromFirestore(
   }
 
   let restoredConfig: PayrollConfig | null = null;
-  const configPath = `users/${uid}/config/main`;
+  const configPath = `users/${uid}/config/default`;
   try {
-    const snap = await getDoc(doc(db, 'users', uid, 'config', 'main'));
+    let snap = await getDoc(doc(db, 'users', uid, 'config', 'default'));
+    if (!snap.exists()) {
+      snap = await getDoc(doc(db, 'users', uid, 'config', 'main'));
+    }
     if (snap.exists()) {
       const d = snap.data();
       const [tMode, fMode] = String(d.allowanceMode || 'DAILY|DAILY').split('|');
@@ -551,12 +561,14 @@ export async function pullDataFromFirestore(
   }
 
   const activeCfg = restoredConfig || fallbackConfig;
-  const payslips: Payslip[] = [];
+  const payslipsByMonth = new Map<number, Payslip>();
   const payslipsPath = `users/${uid}/payslips`;
   try {
     const snap = await getDocs(collection(db, 'users', uid, 'payslips'));
     snap.forEach((docSnap) => {
       const d = docSnap.data();
+      const monthOrder = Number(d.monthOrder ?? 0);
+      if (!monthOrder) return;
       const workingDays = Number(d.workingDays ?? 0);
       const weeklyOffDays = Number(d.fridayDays ?? 0);
       const holidayDays = Number(d.holidayDays ?? 0);
@@ -574,9 +586,9 @@ export async function pullDataFromFirestore(
           : Math.round(workingDays * activeCfg.foodRate * 100) / 100;
       const totalDeductions = Number(d.absentDeduction ?? 0);
 
-      payslips.push({
-        monthOrder: Number(d.monthOrder ?? 0),
-        slipNumber: String(d.slipNumber || `PAY/${d.monthOrder}`),
+      const slip: Payslip = {
+        monthOrder,
+        slipNumber: String(d.slipNumber || `PAY/${monthOrder}`),
         monthTitle: String(d.monthLabel || ''),
         periodStart: String(d.periodStart || ''),
         periodEnd: String(d.periodEnd || ''),
@@ -607,7 +619,12 @@ export async function pullDataFromFirestore(
         absentRule: activeCfg.absentRule,
         note: 'Restored from Cloud',
         updatedAt: Date.now(),
-      });
+      };
+
+      // Prefer canonical Android/Web slip_ ID if both slip_ and legacy month_ exist
+      if (!payslipsByMonth.has(monthOrder) || docSnap.id.startsWith('slip_')) {
+        payslipsByMonth.set(monthOrder, slip);
+      }
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, payslipsPath);
@@ -619,14 +636,16 @@ export async function pullDataFromFirestore(
     const snap = await getDocs(collection(db, 'users', uid, 'attendance_days'));
     snap.forEach((docSnap) => {
       const d = docSnap.data();
-      const dateKey = String(d.dateKey || docSnap.id);
-      attendance[dateKey] = {
-        dateKey,
-        status: d.status || 'PRESENT',
-        otHours: Number(d.otHours ?? 0),
-        note: String(d.note || ''),
-        updatedAt: Date.now(),
-      };
+      const dateKey = String(d.dateKey || docSnap.id.replace(/^day_/, ''));
+      if (!attendance[dateKey] || docSnap.id.startsWith('day_')) {
+        attendance[dateKey] = {
+          dateKey,
+          status: VALID_ATTENDANCE_STATUS.has(d.status) ? d.status : 'PRESENT',
+          otHours: Number(d.otHours ?? 0),
+          note: String(d.note || ''),
+          updatedAt: Date.now(),
+        };
+      }
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, daysPath);
@@ -634,7 +653,9 @@ export async function pullDataFromFirestore(
 
   return {
     config: restoredConfig,
-    payslips: payslips.sort((a, b) => b.monthOrder - a.monthOrder),
+    payslips: Array.from(payslipsByMonth.values()).sort(
+      (a, b) => b.monthOrder - a.monthOrder
+    ),
     attendance,
   };
 }
