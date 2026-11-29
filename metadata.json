@@ -1,0 +1,8 @@
+{
+  "name": "PayTrack",
+  "description": "Offline-first salary, overtime, and attendance tracker for iPhone and Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

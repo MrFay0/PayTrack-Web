@@ -1,0 +1,115 @@
+name: Release PayTrack APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (no spaces, e.g. v1.0.1 or v1.1.0)"
+        required: true
+        default: "v1.0.1"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore google-services.json for Firebase
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Found app/google-services.json in repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          else
+            echo "::error::Missing app/google-services.json! Add your app/google-services.json contents as a GitHub secret named GOOGLE_SERVICES_JSON."
+            exit 1
+          fi
+
+      - name: Restore official signing keystore (required for Google Sign-In & in-place updates)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -f debug.keystore ]; then
+            echo "Found debug.keystore in repository."
+          elif [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64."
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
+            echo "Decoded debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          else
+            echo "::error::Missing signing keystore! Add your keystore base64 as a GitHub Actions secret named DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:" | awk '{print $2}')
+          echo "Verified signing keystore SHA-1: $SHA1"
+
+      - name: Compute versionName and versionCode from release tag
+        id: version
+        env:
+          RAW_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          SAFE_TAG=$(printf '%s' "$RAW_TAG" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g; s/[[:space:]]+/-/g')
+          VER_MATCH=$(printf '%s' "$RAW_TAG" | grep -oE '[0-9]+(\.[0-9]+){1,2}' | head -n1 || true)
+          CLEAN_VER="${VER_MATCH:-1.0.1}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN_VER"
+          MAJOR=${MAJOR:-1}
+          MINOR=${MINOR:-0}
+          PATCH=${PATCH:-0}
+          VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          if [ "$VERSION_CODE" -lt 1 ]; then
+            VERSION_CODE=1
+          fi
+          echo "safe_tag=$SAFE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$CLEAN_VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Building PayTrack tag=$SAFE_TAG versionName=$CLEAN_VER versionCode=$VERSION_CODE"
+
+      - name: Build PayTrack APK
+        run: |
+          gradle :app:assembleDebug \
+            "-PappVersionName=${{ steps.version.outputs.version_name }}" \
+            "-PappVersionCode=${{ steps.version.outputs.version_code }}"
+
+      - name: Verify APK size
+        run: |
+          ls -lh PayTrack.apk
+          SIZE=$(stat -c%s PayTrack.apk)
+          if [ "$SIZE" -lt 1048576 ]; then
+            echo "PayTrack.apk is smaller than 1 MB!"
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.safe_tag }}
+          name: PayTrack ${{ steps.version.outputs.safe_tag }}
+          generate_release_notes: true
+          files: |
+            PayTrack.apk

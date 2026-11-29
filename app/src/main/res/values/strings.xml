@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">PayTrack</string>
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_calendar">Calendar</string>
+    <string name="nav_config">Config</string>
+    <string name="nav_backup">Cloud</string>
+    <string name="sign_in_with_google">Continue with Google</string>
+    <string name="auth_tagline">Personal Payroll, Attendance &amp; Cloud Sync</string>
+    <string name="auth_description">Configure your company salary structure, track unlimited pay cycles with automatic Bangladesh Govt holiday sync, and back up securely to the cloud.</string>
+</resources>

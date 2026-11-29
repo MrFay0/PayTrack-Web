@@ -1,0 +1,242 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidConfigStrings(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.companyName is string && data.companyName.size() <= 100 &&
+             data.employeeName is string && data.employeeName.size() <= 100 &&
+             data.employeeId is string && data.employeeId.size() <= 60 &&
+             data.designation is string && data.designation.size() <= 100 &&
+             data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 8 &&
+             data.allowanceMode is string && data.allowanceMode in ['DAILY|DAILY', 'DAILY|MONTHLY', 'MONTHLY|DAILY', 'MONTHLY|MONTHLY'] &&
+             data.weeklyOffDay is string && data.weeklyOffDay in ['FRIDAY', 'SATURDAY', 'SUNDAY'] &&
+             data.absentRule is string && data.absentRule in ['BASIC_CYCLE_DAYS', 'BASIC_30_DAYS', 'GROSS_CYCLE_DAYS', 'GROSS_30_DAYS'];
+    }
+
+    function isValidConfigNumbers(data) {
+      return data.basicSalary is number && data.basicSalary >= 0 &&
+             data.houseRent is number && data.houseRent >= 0 &&
+             data.medicalAllowance is number && data.medicalAllowance >= 0 &&
+             data.otherAllowance is number && data.otherAllowance >= 0 &&
+             data.attendanceBonus is number && data.attendanceBonus >= 0 &&
+             data.otRate is number && data.otRate >= 0 &&
+             data.otDivisor is number && data.otDivisor >= 0 &&
+             data.transportRate is number && data.transportRate >= 0 &&
+             data.foodRate is number && data.foodRate >= 0 &&
+             data.cycleStartDay is int && data.cycleStartDay >= 1 && data.cycleStartDay <= 28 &&
+             data.taxPercent is number && data.taxPercent >= 0 && data.taxPercent <= 60 &&
+             data.fixedDeduction is number && data.fixedDeduction >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudPayrollConfig(data, userId) {
+      return isValidConfigStrings(data, userId) && isValidConfigNumbers(data);
+    }
+
+    function isValidCloudPayslip(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.slipNumber is string && data.slipNumber.size() >= 1 && data.slipNumber.size() <= 60 &&
+             data.monthOrder is int && data.monthOrder >= 200001 && data.monthOrder <= 210012 &&
+             data.monthLabel is string && data.monthLabel.size() >= 1 && data.monthLabel.size() <= 60 &&
+             data.periodStart is string && data.periodStart.size() <= 30 &&
+             data.periodEnd is string && data.periodEnd.size() <= 30 &&
+             data.cycleCalendarDays is int && data.cycleCalendarDays >= 28 && data.cycleCalendarDays <= 31 &&
+             data.workingDays is number && data.workingDays >= 0 &&
+             data.basicAbsentDays is number && data.basicAbsentDays >= 0 &&
+             data.fridayDays is number && data.fridayDays >= 0 &&
+             data.holidayDays is number && data.holidayDays >= 0 &&
+             data.cOffDays is number && data.cOffDays >= 0 &&
+             data.otHours is number && data.otHours >= 0 &&
+             data.grossEarnings is number && data.grossEarnings >= 0 &&
+             data.absentDeduction is number && data.absentDeduction >= 0 &&
+             data.netPayable is number && data.netPayable >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAttendanceDay(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.dateKey is string && data.dateKey.size() >= 1 && data.dateKey.size() <= 20 &&
+             data.status is string && data.status in ['PRESENT', 'FRIDAY', 'HOLIDAY', 'COFF', 'BASIC_ABSENT', 'LATE'] &&
+             data.otHours is number && data.otHours >= 0 && data.otHours <= 24 &&
+             data.note is string && data.note.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudTransaction(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.merchant is string && data.merchant.size() >= 1 && data.merchant.size() <= 140 &&
+             data.amount is number && data.amount >= 0 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+             data.dateKey is string && data.dateKey.size() >= 1 && data.dateKey.size() <= 20 &&
+             data.suggestedByAi is bool &&
+             data.note is string && data.note.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/config/{configId} {
+      allow get: if isOwner(userId) && isValidId(configId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(configId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'companyName', 'employeeName', 'employeeId', 'designation',
+                         'currencySymbol', 'basicSalary', 'houseRent', 'medicalAllowance',
+                         'otherAllowance', 'attendanceBonus', 'otRate', 'otDivisor',
+                         'transportRate', 'foodRate', 'allowanceMode', 'cycleStartDay',
+                         'weeklyOffDay', 'absentRule', 'taxPercent', 'fixedDeduction',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'companyName', 'employeeName', 'employeeId', 'designation',
+                         'currencySymbol', 'basicSalary', 'houseRent', 'medicalAllowance',
+                         'otherAllowance', 'attendanceBonus', 'otRate', 'otDivisor',
+                         'transportRate', 'foodRate', 'allowanceMode', 'cycleStartDay',
+                         'weeklyOffDay', 'absentRule', 'taxPercent', 'fixedDeduction',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudPayrollConfig(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(configId) &&
+                       isValidCloudPayrollConfig(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'companyName', 'employeeName', 'employeeId', 'designation',
+                         'currencySymbol', 'basicSalary', 'houseRent', 'medicalAllowance',
+                         'otherAllowance', 'attendanceBonus', 'otRate', 'otDivisor',
+                         'transportRate', 'foodRate', 'allowanceMode', 'cycleStartDay',
+                         'weeklyOffDay', 'absentRule', 'taxPercent', 'fixedDeduction',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(configId);
+    }
+
+    match /users/{userId}/payslips/{payslipId} {
+      allow get: if isOwner(userId) && isValidId(payslipId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(payslipId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'slipNumber', 'monthOrder', 'monthLabel',
+                         'periodStart', 'periodEnd', 'cycleCalendarDays',
+                         'workingDays', 'basicAbsentDays', 'fridayDays',
+                         'holidayDays', 'cOffDays', 'otHours',
+                         'grossEarnings', 'absentDeduction', 'netPayable',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'slipNumber', 'monthOrder', 'monthLabel',
+                         'periodStart', 'periodEnd', 'cycleCalendarDays',
+                         'workingDays', 'basicAbsentDays', 'fridayDays',
+                         'holidayDays', 'cOffDays', 'otHours',
+                         'grossEarnings', 'absentDeduction', 'netPayable',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudPayslip(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(payslipId) &&
+                       isValidCloudPayslip(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'slipNumber', 'monthOrder', 'monthLabel',
+                         'periodStart', 'periodEnd', 'cycleCalendarDays',
+                         'workingDays', 'basicAbsentDays', 'fridayDays',
+                         'holidayDays', 'cOffDays', 'otHours',
+                         'grossEarnings', 'absentDeduction', 'netPayable',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(payslipId);
+    }
+
+    match /users/{userId}/attendance_days/{dayId} {
+      allow get: if isOwner(userId) && isValidId(dayId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(dayId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'dateKey', 'status', 'otHours', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'dateKey', 'status', 'otHours', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAttendanceDay(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(dayId) &&
+                       isValidAttendanceDay(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'otHours', 'note', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(dayId);
+    }
+
+    match /users/{userId}/transactions/{transactionId} {
+      allow get: if isOwner(userId) && isValidId(transactionId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(transactionId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'merchant', 'amount', 'category', 'dateKey',
+                         'suggestedByAi', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'merchant', 'amount', 'category', 'dateKey',
+                         'suggestedByAi', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudTransaction(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(transactionId) &&
+                       isValidCloudTransaction(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'merchant', 'amount', 'category', 'dateKey',
+                         'suggestedByAi', 'note', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(transactionId);
+    }
+  }
+}

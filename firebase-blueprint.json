@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "CloudPayrollConfig": {
+      "title": "CloudPayrollConfig",
+      "description": "Per-user customizable employer, salary structure, overtime, pay-cycle, and deduction configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "companyName": { "type": "string", "description": "Employer or organization name" },
+        "employeeName": { "type": "string", "description": "Employee full name" },
+        "employeeId": { "type": "string", "description": "Employee ID or badge code" },
+        "designation": { "type": "string", "description": "Job title, department, or grade" },
+        "currencySymbol": { "type": "string", "description": "Preferred currency symbol such as ৳, $, €, £, ₹" },
+        "basicSalary": { "type": "number", "description": "Monthly basic salary" },
+        "houseRent": { "type": "number", "description": "Monthly house rent allowance" },
+        "medicalAllowance": { "type": "number", "description": "Monthly medical allowance" },
+        "otherAllowance": { "type": "number", "description": "Other fixed monthly allowance" },
+        "attendanceBonus": { "type": "number", "description": "Monthly perfect attendance bonus" },
+        "otRate": { "type": "number", "description": "Effective hourly overtime rate" },
+        "otDivisor": { "type": "number", "description": "Divisor when auto-calculating OT rate from Basic (0 for custom)" },
+        "transportRate": { "type": "number", "description": "Transport allowance rate (daily or monthly)" },
+        "foodRate": { "type": "number", "description": "Food/meal allowance rate (daily or monthly)" },
+        "allowanceMode": { "type": "string", "description": "Packed transport|food billing mode e.g. DAILY|DAILY or MONTHLY|MONTHLY" },
+        "cycleStartDay": { "type": "integer", "description": "Day of month the pay cycle begins (1 to 28)" },
+        "weeklyOffDay": {
+          "type": "string",
+          "enum": ["FRIDAY", "SATURDAY", "SUNDAY"],
+          "description": "Primary weekly rest day"
+        },
+        "absentRule": {
+          "type": "string",
+          "enum": ["BASIC_CYCLE_DAYS", "BASIC_30_DAYS", "GROSS_CYCLE_DAYS", "GROSS_30_DAYS"],
+          "description": "Formula used to compute per-day absent deductions"
+        },
+        "taxPercent": { "type": "number", "description": "Optional monthly tax or provident fund percentage (0-60)" },
+        "fixedDeduction": { "type": "number", "description": "Optional fixed monthly deduction (insurance, stamp, etc.)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "companyName",
+        "employeeName",
+        "employeeId",
+        "designation",
+        "currencySymbol",
+        "basicSalary",
+        "houseRent",
+        "medicalAllowance",
+        "otherAllowance",
+        "attendanceBonus",
+        "otRate",
+        "otDivisor",
+        "transportRate",
+        "foodRate",
+        "allowanceMode",
+        "cycleStartDay",
+        "weeklyOffDay",
+        "absentRule",
+        "taxPercent",
+        "fixedDeduction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudPayslip": {
+      "title": "CloudPayslip",
+      "description": "A monthly payslip record backed up and synced in Cloud Firestore for an authenticated employee.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "slipNumber": { "type": "string", "description": "Payslip reference code such as SLIP/67980" },
+        "monthOrder": { "type": "integer", "description": "Numeric YYYYMM sort key such as 202609" },
+        "monthLabel": { "type": "string", "description": "Month display title such as September 2026" },
+        "periodStart": { "type": "string", "description": "Pay cycle start date YYYY-MM-DD" },
+        "periodEnd": { "type": "string", "description": "Pay cycle end date YYYY-MM-DD" },
+        "cycleCalendarDays": { "type": "integer", "description": "Calendar days in the pay cycle (28 to 31)" },
+        "workingDays": { "type": "number", "description": "Total working days attended" },
+        "basicAbsentDays": { "type": "number", "description": "Absent days deducted according to payroll rule" },
+        "fridayDays": { "type": "number", "description": "Weekly off days in pay cycle" },
+        "holidayDays": { "type": "number", "description": "Public/festival holidays in pay cycle" },
+        "cOffDays": { "type": "number", "description": "Compensatory off / adjustment days" },
+        "otHours": { "type": "number", "description": "Overtime hours worked" },
+        "grossEarnings": { "type": "number", "description": "Total gross earnings" },
+        "absentDeduction": { "type": "number", "description": "Total deductions (absent + tax/fixed)" },
+        "netPayable": { "type": "number", "description": "Final net payable salary" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "slipNumber",
+        "monthOrder",
+        "monthLabel",
+        "periodStart",
+        "periodEnd",
+        "cycleCalendarDays",
+        "workingDays",
+        "basicAbsentDays",
+        "fridayDays",
+        "holidayDays",
+        "cOffDays",
+        "otHours",
+        "grossEarnings",
+        "absentDeduction",
+        "netPayable",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceDay": {
+      "title": "AttendanceDay",
+      "description": "A daily attendance, overtime, and status log entry for the Calendar view.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "status": {
+          "type": "string",
+          "enum": ["PRESENT", "FRIDAY", "HOLIDAY", "COFF", "BASIC_ABSENT", "LATE"],
+          "description": "Daily attendance status"
+        },
+        "otHours": { "type": "number", "description": "Overtime hours worked on this date" },
+        "note": { "type": "string", "description": "Optional note for the day" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "status",
+        "otHours",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudTransaction": {
+      "title": "CloudTransaction",
+      "description": "A user spending transaction with merchant description and AI-suggested category label.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "merchant": { "type": "string", "description": "Merchant name or transaction description" },
+        "amount": { "type": "number", "description": "Transaction amount" },
+        "category": { "type": "string", "description": "Assigned or AI-suggested label (e.g., Groceries, Utilities, Rent)" },
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "suggestedByAi": { "type": "boolean", "description": "True if label was suggested by Gemini AI" },
+        "note": { "type": "string", "description": "Optional memo or AI reason" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "merchant",
+        "amount",
+        "category",
+        "dateKey",
+        "suggestedByAi",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/config/{configId}": {
+      "schema": { "$ref": "#/entities/CloudPayrollConfig" },
+      "description": "Per-user customizable payroll, employer, salary structure, and deduction rules configuration."
+    },
+    "/users/{userId}/payslips/{payslipId}": {
+      "schema": { "$ref": "#/entities/CloudPayslip" },
+      "description": "Per-user cloud backup and real-time sync collection of monthly payslips."
+    },
+    "/users/{userId}/attendance_days/{dayId}": {
+      "schema": { "$ref": "#/entities/AttendanceDay" },
+      "description": "Per-user calendar day attendance and daily OT logs."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/CloudTransaction" },
+      "description": "Per-user spending transactions with automated AI categorization labels."
+    }
+  }
+}
