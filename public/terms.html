@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terms of Service — PayTrack</title>
+    <meta
+      name="description"
+      content="Terms of Service for PayTrack, the offline-first salary, overtime, and attendance tracker."
+    />
+    <meta name="theme-color" content="#059669" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #059669;
+        --accent-hover: #047857;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #020617;
+          --card: #0f172a;
+          --border: #1e293b;
+          --text: #f8fafc;
+          --muted: #94a3b8;
+          --accent: #10b981;
+          --accent-hover: #34d399;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+      header {
+        border-bottom: 1px solid var(--border);
+        background: var(--card);
+      }
+      .header-inner {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 16px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand {
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+        text-decoration: none;
+      }
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        font-size: 14px;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        color: var(--accent-hover);
+        text-decoration: underline;
+      }
+      main {
+        max-width: 780px;
+        margin: 32px auto 64px;
+        padding: 0 20px;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 32px 28px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+        line-height: 1.25;
+        letter-spacing: -0.02em;
+      }
+      .updated {
+        margin: 0 0 28px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      h2 {
+        margin: 28px 0 10px;
+        font-size: 17px;
+        letter-spacing: -0.01em;
+      }
+      p,
+      li {
+        font-size: 15px;
+        color: var(--muted);
+      }
+      p strong,
+      li strong {
+        color: var(--text);
+      }
+      ul {
+        padding-left: 20px;
+        margin: 8px 0 16px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+      footer {
+        max-width: 780px;
+        margin: 24px auto 0;
+        padding: 0 4px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      @media (max-width: 600px) {
+        article {
+          padding: 24px 20px;
+          border-radius: 16px;
+        }
+        h1 {
+          font-size: 24px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <a class="brand" href="./">PayTrack</a>
+        <nav class="nav-links" aria-label="Legal navigation">
+          <a href="./">Back to App</a>
+          <a href="./privacy.html">Privacy Policy</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <article>
+        <h1>Terms of Service</h1>
+        <p class="updated">Last updated: November 30, 2026</p>
+
+        <p>
+          By accessing or using <strong>PayTrack</strong> (web application or mobile companion
+          app), you agree to these Terms of Service. If you do not agree, please discontinue
+          use of the application.
+        </p>
+
+        <h2>1. Description of Service</h2>
+        <p>
+          PayTrack is a personal productivity tool designed to help individuals estimate and
+          track monthly salary, overtime hours, attendance, and historical payslips, with
+          offline local storage and optional private cloud sync via Firebase.
+        </p>
+
+        <h2>2. Personal Estimation Disclaimer</h2>
+        <p>
+          All salary, overtime, allowance, tax, and deduction calculations in PayTrack are
+          estimates generated solely from the settings and attendance data you enter. PayTrack
+          is <strong>not</strong> an official payroll system, employer record, or tax/legal
+          advisor. Always verify final pay figures against your employer's official payslip
+          and applicable labor or tax laws.
+        </p>
+
+        <h2>3. Accounts &amp; Responsibilities</h2>
+        <ul>
+          <li>
+            You are responsible for maintaining the confidentiality of your sign-in
+            credentials (Google, Apple, or Username/Email and Password).
+          </li>
+          <li>
+            You are responsible for keeping periodic backups (for example via the JSON export
+            feature) of any financial records you wish to retain long term.
+          </li>
+          <li>
+            You agree not to abuse, reverse-engineer, disrupt, or attempt unauthorized access
+            to other users' accounts or cloud data.
+          </li>
+        </ul>
+
+        <h2>4. Data &amp; Privacy</h2>
+        <p>
+          Your use of PayTrack is also governed by our
+          <a href="./privacy.html">Privacy Policy</a>, which explains how account and payroll
+          records are stored locally and synced privately via Firebase.
+        </p>
+
+        <h2>5. Availability &amp; Warranty Disclaimer</h2>
+        <p>
+          PayTrack is provided on an <strong>"as is"</strong> and
+          <strong>"as available"</strong> basis without warranties of any kind, express or
+          implied, including accuracy of calculations, uninterrupted cloud availability, or
+          fitness for a particular purpose.
+        </p>
+
+        <h2>6. Limitation of Liability</h2>
+        <p>
+          To the fullest extent permitted by law, the creator of PayTrack shall not be liable
+          for any indirect, incidental, or consequential damages, payroll discrepancies, or
+          loss of data arising from your use of the application.
+        </p>
+
+        <h2>7. Changes to These Terms</h2>
+        <p>
+          We may revise these Terms of Service occasionally. Continued use of PayTrack after
+          updates are posted constitutes acceptance of the revised terms.
+        </p>
+
+        <h2>8. Contact</h2>
+        <p>
+          Questions regarding these Terms of Service may be sent to
+          <a href="mailto:mrfay.fahim@gmail.com">mrfay.fahim@gmail.com</a>.
+        </p>
+      </article>
+
+      <footer>
+        <span>PayTrack</span>
+        <div class="nav-links">
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms of Service</a>
+          <a href="./">Open PayTrack</a>
+        </div>
+      </footer>
+    </main>
+  </body>
+</html>

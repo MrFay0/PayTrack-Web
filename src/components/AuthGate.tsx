@@ -292,6 +292,27 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
         </section>
       </main>
+
+      <footer className="pb-6 pb-safe px-4 text-center">
+        <nav
+          aria-label="Legal links"
+          className="inline-flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400"
+        >
+          <a
+            href="./privacy.html"
+            className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="./terms.html"
+            className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
+          >
+            Terms of Service
+          </a>
+        </nav>
+      </footer>
     </div>
   );
 };

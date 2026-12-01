@@ -472,6 +472,22 @@ export const CloudTab: React.FC<CloudTabProps> = ({
             On iPhone Safari, tap <Share className="w-3.5 h-3.5 inline text-emerald-600 mx-0.5" /> Share then <strong className="text-slate-700 dark:text-slate-200">Add to Home Screen</strong>. On Android Chrome, tap <strong className="text-slate-700 dark:text-slate-200">Install App</strong> or menu → Add to Home screen.
           </p>
         </section>
+
+        <div className="flex items-center justify-center lg:justify-start gap-3 px-2 text-xs text-slate-500 dark:text-slate-400">
+          <a
+            href="./privacy.html"
+            className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="./terms.html"
+            className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
+          >
+            Terms of Service
+          </a>
+        </div>
       </div>
     </div>
   );

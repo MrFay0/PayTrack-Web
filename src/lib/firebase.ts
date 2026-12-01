@@ -1,4 +1,5 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import {
   createUserWithEmailAndPassword,
   getAuth,
@@ -67,6 +68,7 @@ interface FirebaseAppletConfig {
   messagingSenderId?: string;
   appId?: string;
   firestoreDatabaseId?: string;
+  recaptchaSiteKey?: string;
 }
 
 // Support VITE_FIREBASE_* env vars (for GitHub Pages / CI secrets) or firebase-applet-config.json (for AI Studio)
@@ -75,13 +77,24 @@ const configModules = import.meta.glob<FirebaseAppletConfig>(
   { eager: true, import: 'default' }
 );
 
+function sanitizeDomain(value: string | undefined, fallback: string): string {
+  const cleaned = (value || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '');
+  return cleaned || fallback;
+}
+
 const envConfig: FirebaseAppletConfig | null =
   import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID
     ? {
         apiKey: String(import.meta.env.VITE_FIREBASE_API_KEY).trim(),
-        authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
-          ? String(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN).trim()
-          : `${String(import.meta.env.VITE_FIREBASE_PROJECT_ID).trim()}.firebaseapp.com`,
+        authDomain: sanitizeDomain(
+          import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
+            ? String(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN)
+            : undefined,
+          `${String(import.meta.env.VITE_FIREBASE_PROJECT_ID).trim()}.firebaseapp.com`
+        ),
         projectId: String(import.meta.env.VITE_FIREBASE_PROJECT_ID).trim(),
         storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET
           ? String(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET).trim()
@@ -94,6 +107,9 @@ const envConfig: FirebaseAppletConfig | null =
           : undefined,
         firestoreDatabaseId: import.meta.env.VITE_FIREBASE_DATABASE_ID
           ? String(import.meta.env.VITE_FIREBASE_DATABASE_ID).trim()
+          : undefined,
+        recaptchaSiteKey: import.meta.env.VITE_FIREBASE_RECAPTCHA_SITE_KEY
+          ? String(import.meta.env.VITE_FIREBASE_RECAPTCHA_SITE_KEY).trim()
           : undefined,
       }
     : null;
@@ -117,6 +133,13 @@ let dbInstance: Firestore | null = null;
 if (isFirebaseConfigured && rawConfig) {
   try {
     app = initializeApp(rawConfig);
+    const siteKey = rawConfig.recaptchaSiteKey?.trim();
+    if (siteKey && typeof window !== 'undefined') {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(siteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+    }
     authInstance = getAuth(app);
     const cleanDbId = rawConfig.firestoreDatabaseId?.trim();
     dbInstance =
@@ -195,7 +218,7 @@ export async function signInWithGoogle(): Promise<User> {
     const result = await signInWithPopup(auth, provider);
     return result.user;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw new Error(mapFirebaseAuthError(err, 'google'));
   }
 }
 
@@ -212,11 +235,14 @@ export async function signInWithApple(): Promise<User> {
     const result = await signInWithPopup(auth, provider);
     return result.user;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw new Error(mapFirebaseAuthError(err, 'apple'));
   }
 }
 
-function mapFirebaseAuthError(err: unknown): string {
+function mapFirebaseAuthError(
+  err: unknown,
+  provider: 'google' | 'apple' | 'password'
+): string {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code?: string }).code)
@@ -237,6 +263,8 @@ function mapFirebaseAuthError(err: unknown): string {
       return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
+    case 'auth/invalid-api-key':
+      return 'Invalid Firebase API key. Check your VITE_FIREBASE_API_KEY configuration.';
     case 'auth/operation-not-allowed':
       return firebaseProjectId
         ? `This sign-in provider is not enabled yet in Firebase project "${firebaseProjectId}". Enable it under Authentication → Sign-in method.`
@@ -250,6 +278,19 @@ function mapFirebaseAuthError(err: unknown): string {
         ? `"${host}" is not authorized in Firebase project "${firebaseProjectId}". Add it under Authentication → Settings → Authorized domains.`
         : `"${host}" is not authorized in Firebase. Add it under Authentication → Settings → Authorized domains.`;
     }
+    case 'auth/firebase-app-check-token-is-invalid.':
+    case 'auth/firebase-app-check-token-is-invalid':
+      return firebaseProjectId
+        ? `Firebase App Check is enforced on "${firebaseProjectId}". Either unenforce App Check for Authentication in Firebase Console, or register your Web app with reCAPTCHA v3 and set VITE_FIREBASE_RECAPTCHA_SITE_KEY.`
+        : 'Firebase App Check is enforced on Authentication. Unenforce it in Firebase Console → App Check or configure a reCAPTCHA v3 site key.';
+    case 'auth/internal-error':
+      if (provider === 'apple') {
+        return 'Apple Sign-In on web requires Services ID, Team ID, Key ID, and Private Key under Firebase Console → Authentication → Sign-in method → Apple.';
+      }
+      if (provider === 'google') {
+        return 'Google Sign-In failed with a Firebase internal error. Check Google Web SDK config in Firebase Console, disable ad/tracker blockers, and verify your authorized domain.';
+      }
+      return 'Firebase Authentication returned an internal error. Verify your Firebase Web config, authorized domains, and network connection.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/network-request-failed':
@@ -279,7 +320,7 @@ export async function signInWithCredentials(
     );
     return cred.user;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw new Error(mapFirebaseAuthError(err, 'password'));
   }
 }
 
@@ -308,7 +349,7 @@ export async function registerWithCredentials(
     }
     return cred.user;
   } catch (err) {
-    throw new Error(mapFirebaseAuthError(err));
+    throw new Error(mapFirebaseAuthError(err, 'password'));
   }
 }
 

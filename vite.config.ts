@@ -79,6 +79,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,ttf,woff,woff2,json}'],
         globIgnores: ['assets/aistudio/**'],
+        navigateFallbackDenylist: [/^\/__\/auth\//, /\/(privacy|terms)\.html$/],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
