@@ -1,6 +1,7 @@
 import type {
   AttendanceDay,
   GovtHoliday,
+  MonthlyAdjustment,
   PayrollConfig,
   Payslip,
   SalaryRevision,
@@ -19,6 +20,7 @@ export interface LocalAppData {
   payslips: Payslip[];
   attendance: Record<string, AttendanceDay>;
   revisions: SalaryRevision[];
+  monthlyAdjustments: Record<number, MonthlyAdjustment>;
   holidays: Record<string, GovtHoliday>;
   syncMeta: SyncMetadata;
 }
@@ -49,6 +51,7 @@ export function createEmptyAppData(employeeName = ''): LocalAppData {
     payslips: [],
     attendance: {},
     revisions: [],
+    monthlyAdjustments: {},
     holidays: buildMultiYearOfflineHolidays(year),
     syncMeta: { ...DEFAULT_SYNC_META },
   };
@@ -204,6 +207,10 @@ export function loadInstantSnapshot(
               (a, b) => a.effectiveMonthOrder - b.effectiveMonthOrder
             )
           : [],
+        monthlyAdjustments:
+          parsed.monthlyAdjustments && typeof parsed.monthlyAdjustments === 'object'
+            ? parsed.monthlyAdjustments
+            : {},
         holidays: { ...baseHolidays, ...(parsed.holidays || {}) },
         syncMeta: { ...DEFAULT_SYNC_META, ...(parsed.syncMeta || {}) },
       };
@@ -241,6 +248,7 @@ export async function hydrateFromIndexedDB(
     await idbPut(db, 'kv', instant.config, 'config');
     await idbPut(db, 'kv', instant.holidays, 'holidays');
     await idbPut(db, 'kv', instant.syncMeta, 'syncMeta');
+    await idbPut(db, 'kv', instant.monthlyAdjustments, 'monthlyAdjustments');
     await idbClearAndBulkPut(db, 'payslips', instant.payslips);
     await idbClearAndBulkPut(db, 'attendance', Object.values(instant.attendance));
     await idbClearAndBulkPut(db, 'revisions', instant.revisions);
@@ -248,15 +256,23 @@ export async function hydrateFromIndexedDB(
     return instant;
   }
 
-  const [config, storedHolidays, syncMeta, payslips, attendanceList, revisions] =
-    await Promise.all([
-      idbGet<PayrollConfig>(db, 'kv', 'config'),
-      idbGet<Record<string, GovtHoliday>>(db, 'kv', 'holidays'),
-      idbGet<SyncMetadata>(db, 'kv', 'syncMeta'),
-      idbGetAll<Payslip>(db, 'payslips'),
-      idbGetAll<AttendanceDay>(db, 'attendance'),
-      idbGetAll<SalaryRevision>(db, 'revisions'),
-    ]);
+  const [
+    config,
+    storedHolidays,
+    syncMeta,
+    storedAdjustments,
+    payslips,
+    attendanceList,
+    revisions,
+  ] = await Promise.all([
+    idbGet<PayrollConfig>(db, 'kv', 'config'),
+    idbGet<Record<string, GovtHoliday>>(db, 'kv', 'holidays'),
+    idbGet<SyncMetadata>(db, 'kv', 'syncMeta'),
+    idbGet<Record<number, MonthlyAdjustment>>(db, 'kv', 'monthlyAdjustments'),
+    idbGetAll<Payslip>(db, 'payslips'),
+    idbGetAll<AttendanceDay>(db, 'attendance'),
+    idbGetAll<SalaryRevision>(db, 'revisions'),
+  ]);
 
   const year = new Date().getFullYear();
   const attendance: Record<string, AttendanceDay> = {};
@@ -274,6 +290,7 @@ export async function hydrateFromIndexedDB(
     revisions: revisions.sort(
       (a, b) => a.effectiveMonthOrder - b.effectiveMonthOrder
     ),
+    monthlyAdjustments: storedAdjustments || instant.monthlyAdjustments || {},
     holidays: { ...buildMultiYearOfflineHolidays(year), ...(storedHolidays || {}) },
     syncMeta: { ...DEFAULT_SYNC_META, ...(syncMeta || {}) },
   };
@@ -330,6 +347,36 @@ export async function persistAttendanceDayToIDB(
   if (db) await idbPut(db, 'attendance', day);
 }
 
+export async function persistAttendanceDaysBatchToIDB(
+  accountId: string,
+  days: AttendanceDay[]
+): Promise<void> {
+  if (days.length === 0) return;
+  const db = await openDatabase(accountId);
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction('attendance', 'readwrite');
+      const os = tx.objectStore('attendance');
+      for (const day of days) {
+        os.put(day);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function persistMonthlyAdjustmentsToIDB(
+  accountId: string,
+  adjustments: Record<number, MonthlyAdjustment>
+): Promise<void> {
+  const db = await openDatabase(accountId);
+  if (db) await idbPut(db, 'kv', adjustments, 'monthlyAdjustments');
+}
+
 export async function persistRevisionToIDB(
   accountId: string,
   rev: SalaryRevision
@@ -358,6 +405,7 @@ export async function replaceAllInIDB(
     idbPut(db, 'kv', data.config, 'config'),
     idbPut(db, 'kv', data.holidays, 'holidays'),
     idbPut(db, 'kv', data.syncMeta, 'syncMeta'),
+    idbPut(db, 'kv', data.monthlyAdjustments || {}, 'monthlyAdjustments'),
     idbClearAndBulkPut(db, 'payslips', data.payslips),
     idbClearAndBulkPut(db, 'attendance', Object.values(data.attendance)),
     idbClearAndBulkPut(db, 'revisions', data.revisions),

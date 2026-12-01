@@ -4,6 +4,7 @@ import type {
   AttendanceStatus,
   CyclePayrollBreakdown,
   GovtHoliday,
+  MonthlyAdjustment,
   PayCycleInfo,
   PayrollConfig,
   Payslip,
@@ -297,7 +298,11 @@ export function calculateCycleFromCalendar(
   baseConfig: PayrollConfig,
   revisions: SalaryRevision[],
   attendanceMap: Record<string, AttendanceDay>,
-  holidays: Record<string, GovtHoliday>
+  holidays: Record<string, GovtHoliday>,
+  monthlyAdjustment?: Pick<
+    MonthlyAdjustment,
+    'bonusAmount' | 'bonusLabel' | 'advanceAmount' | 'advanceLabel'
+  > | null
 ): { config: PayrollConfig; breakdown: CyclePayrollBreakdown } {
   const activeConfig = effectiveConfigForMonth(
     baseConfig,
@@ -359,7 +364,8 @@ export function calculateCycleFromCalendar(
     weeklyOffDays,
     holidayDays,
     cOffDays,
-    otHours
+    otHours,
+    monthlyAdjustment
   );
 
   return { config: activeConfig, breakdown };
@@ -374,7 +380,11 @@ export function calculateCyclePayroll(
   weeklyOffDays: number,
   holidayDays: number,
   cOffDays: number,
-  otHours: number
+  otHours: number,
+  monthlyAdjustment?: Pick<
+    MonthlyAdjustment,
+    'bonusAmount' | 'bonusLabel' | 'advanceAmount' | 'advanceLabel'
+  > | null
 ): CyclePayrollBreakdown {
   const fixedGross = getFixedGross(config);
   const otRate = getEffectiveOtRate(config);
@@ -393,12 +403,18 @@ export function calculateCyclePayroll(
       ? round2(config.attendanceBonus)
       : 0;
 
+  const oneTimeBonus = round2(Math.max(0, monthlyAdjustment?.bonusAmount ?? 0));
+  const oneTimeBonusLabel = (monthlyAdjustment?.bonusLabel || '').trim();
+  const advanceDeduction = round2(Math.max(0, monthlyAdjustment?.advanceAmount ?? 0));
+  const advanceLabel = (monthlyAdjustment?.advanceLabel || '').trim();
+
   const grossEarnings = round2(
     config.basicSalary +
       config.houseRent +
       config.medicalAllowance +
       config.otherFixedAllowance +
       attendanceBonusEarned +
+      oneTimeBonus +
       otAmount +
       transportAmount +
       foodAmount
@@ -415,7 +431,9 @@ export function calculateCyclePayroll(
   const taxDeduction =
     config.taxPercent > 0 ? round2(fixedGross * (config.taxPercent / 100)) : 0;
   const fixedDed = round2(config.fixedDeduction);
-  const totalDeductions = round2(absentDeduction + taxDeduction + fixedDed);
+  const totalDeductions = round2(
+    absentDeduction + taxDeduction + fixedDed + advanceDeduction
+  );
   const netPayable = round2(Math.max(0, grossEarnings - totalDeductions));
 
   return {
@@ -424,6 +442,8 @@ export function calculateCyclePayroll(
     medicalAllowance: config.medicalAllowance,
     otherFixedAllowance: config.otherFixedAllowance,
     attendanceBonusEarned,
+    oneTimeBonus,
+    oneTimeBonusLabel,
     otRate,
     otAmount,
     transportAmount,
@@ -432,6 +452,8 @@ export function calculateCyclePayroll(
     absentDeduction,
     taxDeduction,
     fixedDeduction: fixedDed,
+    advanceDeduction,
+    advanceLabel,
     totalDeductions,
     netPayable,
     absentFormulaLabel: absentFormulaLabel(
@@ -482,6 +504,8 @@ export function buildPayslipFromBreakdown(
     medicalAllowance: breakdown.medicalAllowance,
     otherAllowance: breakdown.otherFixedAllowance,
     attendanceBonus: breakdown.attendanceBonusEarned,
+    oneTimeBonus: breakdown.oneTimeBonus,
+    oneTimeBonusLabel: breakdown.oneTimeBonusLabel,
     otRate: breakdown.otRate,
     otAmount: breakdown.otAmount,
     transportAmount: breakdown.transportAmount,
@@ -490,6 +514,8 @@ export function buildPayslipFromBreakdown(
     absentDeduction: breakdown.absentDeduction,
     taxDeduction: breakdown.taxDeduction,
     fixedDeduction: breakdown.fixedDeduction,
+    advanceDeduction: breakdown.advanceDeduction,
+    advanceLabel: breakdown.advanceLabel,
     totalDeductions: breakdown.totalDeductions,
     netPayable: breakdown.netPayable,
     absentRule: config.absentRule,

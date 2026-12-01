@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Moon, Sun, WifiOff } from 'lucide-react';
+import type { AppLanguage } from '../types/payroll';
 import { isFirebaseConfigured } from '../lib/firebase';
+import { t } from '../lib/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthGateProps {
   isOnline: boolean;
   darkMode: boolean;
+  lang: AppLanguage;
+  onToggleLanguage: () => void;
   onToggleDarkMode: () => void;
   onSignInGoogle: () => Promise<void>;
   onSignInApple: () => Promise<void>;
@@ -17,6 +21,8 @@ interface AuthGateProps {
 export const AuthGate: React.FC<AuthGateProps> = ({
   isOnline,
   darkMode,
+  lang,
+  onToggleLanguage,
   onToggleDarkMode,
   onSignInGoogle,
   onSignInApple,
@@ -118,13 +124,21 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
           PayTrack
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <PWAInstallButton compact />
           <button
             type="button"
+            onClick={onToggleLanguage}
+            aria-label={t(lang, 'switchLanguageLabel')}
+            className="min-h-[40px] px-2.5 flex items-center justify-center rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+          >
+            {lang === 'en' ? 'বাং' : 'EN'}
+          </button>
+          <button
+            type="button"
             onClick={onToggleDarkMode}
-            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
+            aria-label={t(lang, darkMode ? 'switchToLight' : 'switchToDark')}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -142,22 +156,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 className="mb-2 -ml-1.5 min-h-[36px] px-1.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Sign In</span>
+                <span>{t(lang, 'backToSignIn')}</span>
               </button>
             )}
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
               {authMode === 'reset'
-                ? 'Reset your password'
+                ? t(lang, 'resetPasswordTitle')
                 : authMode === 'signin'
-                  ? 'Sign in to PayTrack'
-                  : 'Create your account'}
+                  ? t(lang, 'signInTitle')
+                  : t(lang, 'createAccountTitle')}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {authMode === 'reset'
-                ? 'Enter the email address linked to your account and we will send a password reset link.'
+                ? t(lang, 'resetPasswordDesc')
                 : authMode === 'signin'
-                  ? 'Access your personal salary, overtime, and attendance records.'
-                  : 'Start with a clean private workspace for your salary & attendance.'}
+                  ? t(lang, 'signInDesc')
+                  : t(lang, 'createAccountDesc')}
             </p>
           </div>
 
@@ -176,7 +190,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                  Account Email
+                  {t(lang, 'accountEmail')}
                 </span>
                 <input
                   type="email"
@@ -219,10 +233,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 className="w-full min-h-[48px] px-5 rounded-2xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-50 transition-all"
               >
                 {submitting
-                  ? 'Sending link...'
+                  ? t(lang, 'sendingLink')
                   : resetSentEmail
-                    ? 'Send Reset Link Again'
-                    : 'Send Reset Link'}
+                    ? t(lang, 'sendResetLinkAgain')
+                    : t(lang, 'sendResetLink')}
               </button>
             </form>
           ) : (
@@ -238,7 +252,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  Sign In
+                  {t(lang, 'signIn')}
                 </button>
                 <button
                   type="button"
@@ -249,7 +263,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  Create Account
+                  {t(lang, 'createAccount')}
                 </button>
               </div>
 
@@ -257,7 +271,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    Username or Email
+                    {t(lang, 'usernameOrEmail')}
                   </span>
                   <input
                     type="text"
@@ -268,7 +282,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       setIdentifier(e.target.value);
                       if (error) setError(null);
                     }}
-                    placeholder="Enter username or email"
+                    placeholder={t(lang, 'usernameOrEmail')}
                     className="w-full h-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/60 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
                   />
                 </label>
@@ -279,7 +293,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       htmlFor="auth-password-input"
                       className="text-xs font-medium text-slate-600 dark:text-slate-300"
                     >
-                      Password
+                      {t(lang, 'password')}
                     </label>
                     {authMode === 'signin' && (
                       <button
@@ -287,7 +301,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         onClick={() => switchMode('reset')}
                         className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline py-0.5"
                       >
-                        Forgot password?
+                        {t(lang, 'forgotPassword')}
                       </button>
                     )}
                   </div>
@@ -338,17 +352,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   className="w-full min-h-[48px] px-5 rounded-2xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-50 transition-all"
                 >
                   {submitting
-                    ? 'Please wait...'
+                    ? t(lang, 'pleaseWait')
                     : authMode === 'signin'
-                      ? 'Sign In'
-                      : 'Create Account'}
+                      ? t(lang, 'signIn')
+                      : t(lang, 'createAccount')}
                 </button>
               </form>
 
               {/* Divider */}
               <div className="flex items-center gap-3 text-xs text-slate-400 dark:text-slate-500">
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                <span>or</span>
+                <span>{t(lang, 'orLabel')}</span>
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
               </div>
 
@@ -378,7 +392,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.99 3.09c.95-2.85 3.6-4.96 6.72-4.96Z"
                     />
                   </svg>
-                  <span>{googleSubmitting ? 'Signing in...' : 'Continue with Google'}</span>
+                  <span>
+                    {googleSubmitting
+                      ? t(lang, 'signingIn')
+                      : t(lang, 'continueWithGoogle')}
+                  </span>
                 </button>
 
                 <button
@@ -394,7 +412,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   >
                     <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43Zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45Z" />
                   </svg>
-                  <span>{appleSubmitting ? 'Signing in...' : 'Continue with Apple'}</span>
+                  <span>
+                    {appleSubmitting
+                      ? t(lang, 'signingIn')
+                      : t(lang, 'continueWithApple')}
+                  </span>
                 </button>
 
                 {!isFirebaseConfigured && (
@@ -417,14 +439,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             href="./privacy.html"
             className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
           >
-            Privacy Policy
+            {t(lang, 'privacyPolicy')}
           </a>
           <span aria-hidden="true">·</span>
           <a
             href="./terms.html"
             className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
           >
-            Terms of Service
+            {t(lang, 'termsOfService')}
           </a>
         </nav>
       </footer>

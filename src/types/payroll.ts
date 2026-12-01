@@ -63,6 +63,15 @@ export interface AttendanceDay {
   updatedAt: number;
 }
 
+export interface MonthlyAdjustment {
+  monthOrder: number; // YYYYMM unique key
+  bonusAmount: number;
+  bonusLabel: string;
+  advanceAmount: number;
+  advanceLabel: string;
+  updatedAt: number;
+}
+
 export interface Payslip {
   monthOrder: number; // YYYYMM unique key
   slipNumber: string;
@@ -83,6 +92,8 @@ export interface Payslip {
   medicalAllowance: number;
   otherAllowance: number;
   attendanceBonus: number;
+  oneTimeBonus?: number;
+  oneTimeBonusLabel?: string;
   otRate: number;
   otAmount: number;
   transportAmount: number;
@@ -91,6 +102,8 @@ export interface Payslip {
   absentDeduction: number;
   taxDeduction: number;
   fixedDeduction: number;
+  advanceDeduction?: number;
+  advanceLabel?: string;
   totalDeductions: number;
   netPayable: number;
   absentRule: AbsentRule;
@@ -104,6 +117,8 @@ export interface CyclePayrollBreakdown {
   medicalAllowance: number;
   otherFixedAllowance: number;
   attendanceBonusEarned: number;
+  oneTimeBonus: number;
+  oneTimeBonusLabel: string;
   otRate: number;
   otAmount: number;
   transportAmount: number;
@@ -112,6 +127,8 @@ export interface CyclePayrollBreakdown {
   absentDeduction: number;
   taxDeduction: number;
   fixedDeduction: number;
+  advanceDeduction: number;
+  advanceLabel: string;
   totalDeductions: number;
   netPayable: number;
   absentFormulaLabel: string;
@@ -150,3 +167,4 @@ export interface SyncMetadata {
 }
 
 export type AppTab = 'overview' | 'calendar' | 'config' | 'cloud';
+export type AppLanguage = 'en' | 'bn';

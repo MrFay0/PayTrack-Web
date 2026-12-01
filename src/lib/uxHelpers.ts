@@ -2,6 +2,7 @@ import type {
   AttendanceDay,
   CyclePayrollBreakdown,
   GovtHoliday,
+  PayCycleInfo,
   PayrollConfig,
   Payslip,
 } from '../types/payroll';
@@ -76,7 +77,13 @@ export function getMonthSaveState(
   monthOrder: number,
   breakdown: Pick<
     CyclePayrollBreakdown,
-    'netPayable' | 'workingDays' | 'otHours' | 'absentDays' | 'lateDays'
+    | 'netPayable'
+    | 'workingDays'
+    | 'otHours'
+    | 'absentDays'
+    | 'lateDays'
+    | 'oneTimeBonus'
+    | 'advanceDeduction'
   >,
   payslips: Payslip[]
 ): MonthSaveState {
@@ -88,8 +95,98 @@ export function getMonthSaveState(
   const sameOt = Math.abs(round2(saved.otHours) - round2(breakdown.otHours)) < 0.01;
   const sameAbsent = Math.abs(saved.absentDays - breakdown.absentDays) < 0.001;
   const sameLate = Math.abs(saved.lateDays - breakdown.lateDays) < 0.001;
+  const sameBonus =
+    Math.abs(round2(saved.oneTimeBonus ?? 0) - round2(breakdown.oneTimeBonus ?? 0)) <
+    0.01;
+  const sameAdvance =
+    Math.abs(
+      round2(saved.advanceDeduction ?? 0) - round2(breakdown.advanceDeduction ?? 0)
+    ) < 0.01;
 
-  return sameNet && sameWork && sameOt && sameAbsent && sameLate ? 'saved' : 'outdated';
+  return sameNet &&
+    sameWork &&
+    sameOt &&
+    sameAbsent &&
+    sameLate &&
+    sameBonus &&
+    sameAdvance
+    ? 'saved'
+    : 'outdated';
+}
+
+/**
+ * Compute days remaining in a pay cycle relative to todayKey (YYYY-MM-DD).
+ */
+export function getCycleDaysRemaining(
+  cycle: Pick<PayCycleInfo, 'periodStart' | 'periodEnd'>,
+  todayKey: string
+): {
+  status: 'upcoming' | 'active' | 'last_day' | 'ended';
+  daysLeft: number;
+  daysUntilStart: number;
+} {
+  const msPerDay = 86_400_000;
+  const start = parseDateKey(cycle.periodStart).getTime();
+  const end = parseDateKey(cycle.periodEnd).getTime();
+  const today = parseDateKey(todayKey).getTime();
+
+  if (today < start) {
+    const daysUntilStart = Math.max(1, Math.round((start - today) / msPerDay));
+    const daysLeft = Math.max(1, Math.round((end - start) / msPerDay) + 1);
+    return { status: 'upcoming', daysLeft, daysUntilStart };
+  }
+  if (today > end) {
+    return { status: 'ended', daysLeft: 0, daysUntilStart: 0 };
+  }
+  const diff = Math.round((end - today) / msPerDay);
+  if (diff === 0) {
+    return { status: 'last_day', daysLeft: 0, daysUntilStart: 0 };
+  }
+  return { status: 'active', daysLeft: diff, daysUntilStart: 0 };
+}
+
+/**
+ * Return the Sun–Sat calendar week containing anchorDateKey, constrained to dates
+ * belonging to the active pay cycle.
+ */
+export function getWeekDatesInCycle(
+  cycle: Pick<PayCycleInfo, 'dates'>,
+  anchorDateKey: string
+): string[] {
+  const cycleSet = new Set(cycle.dates);
+  const safeAnchor = cycleSet.has(anchorDateKey)
+    ? anchorDateKey
+    : cycle.dates[0] || anchorDateKey;
+  const anchor = parseDateKey(safeAnchor);
+  const dow = anchor.getDay(); // 0=Sun..6=Sat
+  const sundayKey = shiftDateKey(safeAnchor, -dow);
+
+  const result: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const dk = shiftDateKey(sundayKey, i);
+    if (cycleSet.has(dk)) {
+      result.push(dk);
+    }
+  }
+  return result;
+}
+
+/**
+ * Determine whether a touch gesture is a deliberate horizontal swipe for month switching
+ * without interfering with vertical scroll or normal day taps.
+ */
+export function detectHorizontalSwipe(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  minDistance = 56
+): 'next' | 'prev' | null {
+  const dx = endX - startX;
+  const dy = endY - startY;
+  if (Math.abs(dx) < minDistance) return null;
+  if (Math.abs(dx) <= Math.abs(dy) * 1.4) return null;
+  return dx < 0 ? 'next' : 'prev';
 }
 
 /**

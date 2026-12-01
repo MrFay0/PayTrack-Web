@@ -14,10 +14,11 @@ import {
   EyeOff,
   UserCheck,
 } from 'lucide-react';
-import type { SyncMetadata } from '../types/payroll';
+import type { AppLanguage, SyncMetadata } from '../types/payroll';
 import { isFirebaseConfigured } from '../lib/firebase';
 import type { LocalAccount } from '../lib/localAuth';
 import { getAuthProviderLabel } from '../lib/uxHelpers';
+import { t } from '../lib/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface CloudTabProps {
@@ -30,6 +31,7 @@ interface CloudTabProps {
   payslipsCount: number;
   attendanceCount: number;
   revisionsCount: number;
+  lang: AppLanguage;
   onSignInGoogle: () => void;
   onSignInApple: () => void;
   onSignInPassword: (identifier: string, password: string) => Promise<void>;
@@ -51,6 +53,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
   payslipsCount,
   attendanceCount,
   revisionsCount,
+  lang,
   onSignInGoogle,
   onSignInApple,
   onSignInPassword,
@@ -76,7 +79,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
         hour: 'numeric',
         minute: '2-digit',
       })
-    : 'Not synced yet';
+    : t(lang, 'notSyncedYet');
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,10 +128,10 @@ export const CloudTab: React.FC<CloudTabProps> = ({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Account & Cloud Sync
+              {t(lang, 'accountAndCloudSync')}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Sign in with username & password, Google, or Apple for backup and sync.
+              {t(lang, 'accountAndCloudSyncDesc')}
             </p>
           </div>
           {isOnline ? (
@@ -166,7 +169,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                aria-label="Sign out"
+                aria-label={t(lang, 'signOut')}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-700 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
               >
                 <LogOut className="w-4 h-4" />
@@ -178,14 +181,16 @@ export const CloudTab: React.FC<CloudTabProps> = ({
                 <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   <span>
                     {syncing
-                      ? 'Syncing...'
+                      ? t(lang, 'syncing')
                       : !isOnline
-                        ? 'Offline · cached locally'
+                        ? t(lang, 'offlineCached')
                         : syncMeta.hasPendingChanges
-                          ? 'Pending sync'
-                          : 'Up to date'}
+                          ? t(lang, 'pendingSync')
+                          : t(lang, 'upToDate')}
                   </span>
-                  <span>Last sync: {lastSyncedLabel}</span>
+                  <span>
+                    {t(lang, 'lastSync')}: {lastSyncedLabel}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -196,7 +201,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
                     className="min-h-[46px] px-4 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-50 transition-colors"
                   >
                     <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                    <span>Sync Now</span>
+                    <span>{t(lang, 'syncNow')}</span>
                   </button>
                   <button
                     type="button"
@@ -205,13 +210,13 @@ export const CloudTab: React.FC<CloudTabProps> = ({
                     className="min-h-[46px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Restore</span>
+                    <span>{t(lang, 'restore')}</span>
                   </button>
                 </div>
               </>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Signed in locally on this device. Your payslips, attendance, and settings stay stored offline in IndexedDB and can be exported as JSON anytime.
+                {t(lang, 'localAccountInfo')}
               </p>
             )}
           </div>
@@ -396,10 +401,10 @@ export const CloudTab: React.FC<CloudTabProps> = ({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Offline Device Storage
+                {t(lang, 'offlineDeviceStorage')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Stored in IndexedDB for instant offline access.
+                {t(lang, 'offlineDeviceStorageDesc')}
               </p>
             </div>
             <HardDrive className="w-5 h-5 text-slate-400 shrink-0" />
@@ -407,19 +412,25 @@ export const CloudTab: React.FC<CloudTabProps> = ({
 
           <div className="grid grid-cols-3 gap-3 py-2 border-y border-slate-100 dark:border-slate-800">
             <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Payslips</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t(lang, 'payslipsTab')}
+              </p>
               <p className="mt-0.5 font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {payslipsCount}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Logged Days</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t(lang, 'loggedDays')}
+              </p>
               <p className="mt-0.5 font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {attendanceCount}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Raises</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t(lang, 'raises')}
+              </p>
               <p className="mt-0.5 font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {revisionsCount}
               </p>
@@ -433,7 +444,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
               className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               <Download className="w-4 h-4 shrink-0" />
-              <span>Export JSON</span>
+              <span>{t(lang, 'exportJson')}</span>
             </button>
             <button
               type="button"
@@ -441,7 +452,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
               className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               <Upload className="w-4 h-4 shrink-0" />
-              <span>Import JSON</span>
+              <span>{t(lang, 'importJson')}</span>
             </button>
             <input
               ref={fileInputRef}
@@ -462,10 +473,10 @@ export const CloudTab: React.FC<CloudTabProps> = ({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Install on Phone
+                {t(lang, 'installOnPhone')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Works offline like a native app on iOS and Android.
+                {t(lang, 'installOnPhoneDesc')}
               </p>
             </div>
             <Smartphone className="w-5 h-5 text-slate-400 shrink-0" />
@@ -485,14 +496,14 @@ export const CloudTab: React.FC<CloudTabProps> = ({
             href="./privacy.html"
             className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
           >
-            Privacy Policy
+            {t(lang, 'privacyPolicy')}
           </a>
           <span aria-hidden="true">·</span>
           <a
             href="./terms.html"
             className="hover:text-emerald-600 dark:hover:text-emerald-400 underline-offset-4 hover:underline transition-colors"
           >
-            Terms of Service
+            {t(lang, 'termsOfService')}
           </a>
         </div>
       </div>

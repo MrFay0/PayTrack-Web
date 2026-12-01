@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, CalendarDays, Check, Minus, Plus, SlidersHorizontal } from 'lucide-react';
 import type {
+  AppLanguage,
   AttendanceDay,
   AttendanceStatus,
   CyclePayrollBreakdown,
@@ -12,13 +13,21 @@ import type {
 } from '../types/payroll';
 import {
   formatCurrency,
-  formatShortDisplayDate,
   getEffectiveOtRate,
   getFixedGross,
   PAYROLL_TEMPLATES,
   todayDateKey,
 } from '../lib/payroll';
 import { isSalaryUnconfigured } from '../lib/uxHelpers';
+import {
+  formatCycleCountdownText,
+  formatDisplayCurrency,
+  getAttendanceStatusLabel,
+  getWeeklyOffLabel,
+  localizeMonthTitle,
+  localizeShortDisplayDate,
+  t,
+} from '../lib/i18n';
 import { BufferedNumberInput } from './BufferedNumberInput';
 import type { DrawerView } from './BreakdownDrawer';
 
@@ -29,6 +38,8 @@ interface OverviewTabProps {
   payslips: Payslip[];
   todayDay: AttendanceDay;
   todayHoliday?: GovtHoliday;
+  lang: AppLanguage;
+  privacyHidden: boolean;
   onSaveAttendanceDay: (day: AttendanceDay) => void;
   onSaveConfig: (updated: PayrollConfig, options?: { silent?: boolean }) => void;
   onOpenBreakdown: (view?: DrawerView) => void;
@@ -38,13 +49,13 @@ interface OverviewTabProps {
 
 const CURRENCIES = ['৳', '$', '€', '£', '₹', 'AED', 'SAR'];
 
-const QUICK_STATUS_OPTIONS: { value: AttendanceStatus; label: string }[] = [
-  { value: 'PRESENT', label: 'Present' },
-  { value: 'BASIC_ABSENT', label: 'Absent' },
-  { value: 'FRIDAY', label: 'Off' },
-  { value: 'HOLIDAY', label: 'Holiday' },
-  { value: 'COFF', label: 'C-Off' },
-  { value: 'LATE', label: 'Late' },
+const QUICK_STATUS_VALUES: AttendanceStatus[] = [
+  'PRESENT',
+  'BASIC_ABSENT',
+  'FRIDAY',
+  'HOLIDAY',
+  'COFF',
+  'LATE',
 ];
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({
@@ -54,6 +65,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   payslips,
   todayDay,
   todayHoliday,
+  lang,
+  privacyHidden,
   onSaveAttendanceDay,
   onSaveConfig,
   onOpenBreakdown,
@@ -67,6 +80,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const displayNetPay = currentBreakdown.netPayable;
   const isUnconfigured = isSalaryUnconfigured(config, payslips);
   const todayKey = todayDateKey();
+
+  const monthHeading = localizeMonthTitle(
+    currentCycle.year,
+    currentCycle.month1Based,
+    lang
+  );
+  const countdownLine = formatCycleCountdownText(currentCycle, todayKey, lang);
 
   // Inline Quick-Start draft state (only used when account salary is unconfigured)
   const [quickCurrency, setQuickCurrency] = useState(config.currencySymbol || '৳');
@@ -84,8 +104,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   useEffect(() => {
     if (!justLogged) return;
-    const t = window.setTimeout(() => setJustLogged(false), 1400);
-    return () => window.clearTimeout(t);
+    const tmr = window.setTimeout(() => setJustLogged(false), 1400);
+    return () => window.clearTimeout(tmr);
   }, [justLogged]);
 
   const quickFixedTotal = getFixedGross({
@@ -103,7 +123,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const handleQuickStartSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (quickFixedTotal <= 0) {
-      setQuickSetupError('Enter at least your Basic Salary or pick a starter template.');
+      setQuickSetupError(t(lang, 'quickSetupError'));
       return;
     }
     setQuickSetupError(null);
@@ -121,7 +141,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   };
 
   const applyQuickTemplate = (templateId: string) => {
-    const tpl = PAYROLL_TEMPLATES.find((t) => t.id === templateId);
+    const tpl = PAYROLL_TEMPLATES.find((item) => item.id === templateId);
     if (!tpl) return;
     const applied = tpl.apply(config);
     setQuickCurrency(applied.currencySymbol);
@@ -149,29 +169,42 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   };
 
   const adjustTodayOt = (delta: number) => {
-    const next = Math.max(0, Math.min(24, Math.round((todayDay.otHours + delta) * 10) / 10));
+    const next = Math.max(
+      0,
+      Math.min(24, Math.round((todayDay.otHours + delta) * 10) / 10)
+    );
     updateToday({ otHours: next });
   };
 
+  const savedSlipsCountText =
+    lang === 'bn'
+      ? `${payslips.length}টি সংরক্ষিত মাসিক পে-স্লিপ`
+      : `${payslips.length} saved monthly ${payslips.length === 1 ? 'payslip' : 'payslips'}`;
+
   return (
     <div className="space-y-5">
-      {/* Uncluttered Hero Card: Current Month Net Pay only + View Detailed Breakdown */}
+      {/* Uncluttered Hero Card: Current Month Net Pay + quiet cycle countdown */}
       <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-7 sm:p-10 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="max-w-xl space-y-6">
           <div className="space-y-2">
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-              {currentCycle.monthTitle} · Net Pay
+              {monthHeading} · {t(lang, 'netPay')}
             </p>
             <h1 className="font-mono tabular-nums text-4xl sm:text-5xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
-              {formatCurrency(displayNetPay, symbol)}
+              {formatDisplayCurrency(displayNetPay, symbol, privacyHidden)}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {isUnconfigured
-                ? 'Complete quick salary setup below to calculate your live monthly pay'
-                : savedCurrentSlip
-                  ? 'Synced with your saved payslip and calendar entries'
-                  : 'Calculated live from your calendar and salary settings'}
-            </p>
+            <div className="space-y-0.5 pt-0.5">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {countdownLine}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isUnconfigured
+                  ? t(lang, 'heroUnconfiguredHint')
+                  : savedCurrentSlip
+                    ? t(lang, 'heroSyncedHint')
+                    : t(lang, 'heroLiveHint')}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
@@ -182,7 +215,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 className="w-full sm:w-auto min-h-[48px] px-5 py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
               >
                 <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                <span>Open Full Config</span>
+                <span>{t(lang, 'openFullConfig')}</span>
               </button>
             ) : (
               <button
@@ -190,7 +223,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 onClick={() => onOpenBreakdown('breakdown')}
                 className="w-full sm:w-auto min-h-[48px] px-5 py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
               >
-                <span>View Detailed Breakdown</span>
+                <span>{t(lang, 'viewDetailedBreakdown')}</span>
                 <ArrowUpRight className="w-4 h-4 shrink-0" />
               </button>
             )}
@@ -201,7 +234,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               className="w-full sm:w-auto min-h-[48px] px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-[0.98] transition-all whitespace-nowrap"
             >
               <CalendarDays className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-              <span>Log Attendance</span>
+              <span>{t(lang, 'logAttendance')}</span>
             </button>
           </div>
         </div>
@@ -210,17 +243,17 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       {/* Guided First-Time Salary Setup OR Compact Today Quick-Log Bar */}
       {isUnconfigured ? (
         <section
-          aria-label="Quick start salary setup"
+          aria-label={t(lang, 'quickStartTitle')}
           className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 sm:p-7 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
         >
           <form onSubmit={handleQuickStartSave} className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Quick Start Salary Setup
+                  {t(lang, 'quickStartTitle')}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Enter your monthly pay once—fine-tune allowances and rules anytime in Config.
+                  {t(lang, 'quickStartSubtitle')}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -240,7 +273,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             {/* Currency */}
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Currency
+                {t(lang, 'currency')}
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {CURRENCIES.map((sym) => (
@@ -263,7 +296,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             {/* Core Salary Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <BufferedNumberInput
-                label={`Basic Salary (${quickCurrency})`}
+                label={`${t(lang, 'basicSalary')} (${quickCurrency})`}
                 value={quickBasic}
                 onChange={(v) => {
                   setQuickBasic(v);
@@ -271,7 +304,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 }}
               />
               <BufferedNumberInput
-                label={`House Rent (${quickCurrency})`}
+                label={`${t(lang, 'houseRent')} (${quickCurrency})`}
                 value={quickHouseRent}
                 onChange={(v) => {
                   setQuickHouseRent(v);
@@ -279,7 +312,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 }}
               />
               <BufferedNumberInput
-                label={`Medical (${quickCurrency})`}
+                label={`${t(lang, 'medical')} (${quickCurrency})`}
                 value={quickMedical}
                 onChange={(v) => {
                   setQuickMedical(v);
@@ -292,7 +325,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Pay Cycle
+                  {t(lang, 'payCycle')}
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   {[
@@ -317,16 +350,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Weekly Off Day
+                  {t(lang, 'weeklyOffDay')}
                 </span>
                 <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      ['FRIDAY', 'Friday'],
-                      ['SATURDAY', 'Saturday'],
-                      ['SUNDAY', 'Sunday'],
-                    ] as [WeeklyOffDay, string][]
-                  ).map(([val, label]) => (
+                  {(['FRIDAY', 'SATURDAY', 'SUNDAY'] as WeeklyOffDay[]).map((val) => (
                     <button
                       key={val}
                       type="button"
@@ -337,7 +364,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                           : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
                     >
-                      {label}
+                      {getWeeklyOffLabel(val, lang)}
                     </button>
                   ))}
                 </div>
@@ -348,13 +375,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span>
-                  Fixed{' '}
+                  {t(lang, 'fixedLabel')}{' '}
                   <strong className="text-slate-900 dark:text-slate-100 font-semibold">
                     {formatCurrency(quickFixedTotal, quickCurrency)}
                   </strong>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>Auto OT {formatCurrency(quickAutoOt, quickCurrency)}/hr</span>
+                <span>
+                  {t(lang, 'autoOtLabel')} {formatCurrency(quickAutoOt, quickCurrency)}/hr
+                </span>
               </div>
 
               <button
@@ -362,7 +391,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 className="w-full sm:w-auto min-h-[48px] px-6 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <Check className="w-4 h-4 shrink-0" />
-                <span>Start Tracking</span>
+                <span>{t(lang, 'startTracking')}</span>
               </button>
             </div>
 
@@ -378,13 +407,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         </section>
       ) : (
         <section
-          aria-label="Today quick log"
+          aria-label={t(lang, 'today')}
           className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Today · {formatShortDisplayDate(todayKey)}
+                {t(lang, 'today')} · {localizeShortDisplayDate(todayKey, lang)}
               </h2>
               {todayHoliday && (
                 <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
@@ -394,34 +423,38 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             </div>
             <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {justLogged
-                ? 'Saved locally'
+                ? t(lang, 'savedLocally')
                 : todayDay.otHours > 0
-                  ? `${todayDay.otHours}h OT · +${formatCurrency(todayDay.otHours * currentBreakdown.otRate, symbol)}`
-                  : '1-tap daily status & OT'}
+                  ? `${todayDay.otHours}h OT · +${formatDisplayCurrency(
+                      todayDay.otHours * currentBreakdown.otRate,
+                      symbol,
+                      privacyHidden
+                    )}`
+                  : t(lang, 'quickLogHint')}
             </span>
           </div>
 
           {/* 1-tap Status Row */}
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-            {QUICK_STATUS_OPTIONS.map((opt) => {
-              const active = todayDay.status === opt.value;
+            {QUICK_STATUS_VALUES.map((statusVal) => {
+              const active = todayDay.status === statusVal;
               return (
                 <button
-                  key={opt.value}
+                  key={statusVal}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => updateToday({ status: opt.value })}
-                  className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap border ${
+                  onClick={() => updateToday({ status: statusVal })}
+                  className={`min-h-[44px] px-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap border ${
                     active
-                      ? opt.value === 'PRESENT' ||
-                        opt.value === 'HOLIDAY' ||
-                        opt.value === 'COFF'
+                      ? statusVal === 'PRESENT' ||
+                        statusVal === 'HOLIDAY' ||
+                        statusVal === 'COFF'
                         ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
                       : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {opt.label}
+                  {getAttendanceStatusLabel(statusVal, lang)}
                 </button>
               );
             })}
@@ -431,7 +464,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Today&apos;s OT
+                {t(lang, 'todaysOt')}
               </span>
               <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
                 {todayDay.otHours}h
@@ -442,36 +475,36 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   onClick={() => updateToday({ otHours: 0 })}
                   className="text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 underline-offset-2 hover:underline px-1"
                 >
-                  Clear
+                  {t(lang, 'clear')}
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-4 gap-2 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5">
+            <div className="grid grid-cols-5 gap-1.5 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => adjustTodayOt(-0.5)}
                 disabled={todayDay.otHours <= 0}
                 aria-label="Decrease today overtime by 0.5 hours"
-                className="min-h-[44px] sm:min-w-[52px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-mono tabular-nums text-xs font-medium inline-flex items-center justify-center gap-0.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+                className="min-h-[44px] sm:min-w-[52px] px-1.5 sm:px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-mono tabular-nums text-xs font-medium inline-flex items-center justify-center gap-0.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
               >
-                <Minus className="w-3.5 h-3.5" />
+                <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 <span>0.5</span>
               </button>
               <button
                 type="button"
                 onClick={() => adjustTodayOt(0.5)}
                 aria-label="Add 0.5 hours overtime to today"
-                className="min-h-[44px] sm:min-w-[52px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-mono tabular-nums text-xs font-medium inline-flex items-center justify-center gap-0.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                className="min-h-[44px] sm:min-w-[52px] px-1.5 sm:px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-mono tabular-nums text-xs font-medium inline-flex items-center justify-center gap-0.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 <span>0.5</span>
               </button>
               <button
                 type="button"
                 onClick={() => adjustTodayOt(1)}
                 aria-label="Add 1 hour overtime to today"
-                className="min-h-[44px] sm:min-w-[52px] px-3 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-mono tabular-nums text-xs font-semibold inline-flex items-center justify-center hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70 transition-colors whitespace-nowrap"
+                className="min-h-[44px] sm:min-w-[52px] px-2 sm:px-3 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-mono tabular-nums text-xs font-semibold inline-flex items-center justify-center hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70 transition-colors whitespace-nowrap"
               >
                 +1h
               </button>
@@ -479,9 +512,17 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 type="button"
                 onClick={() => adjustTodayOt(2)}
                 aria-label="Add 2 hours overtime to today"
-                className="min-h-[44px] sm:min-w-[52px] px-3 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-mono tabular-nums text-xs font-semibold inline-flex items-center justify-center hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70 transition-colors whitespace-nowrap"
+                className="min-h-[44px] sm:min-w-[52px] px-2 sm:px-3 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-mono tabular-nums text-xs font-semibold inline-flex items-center justify-center hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70 transition-colors whitespace-nowrap"
               >
                 +2h
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustTodayOt(3)}
+                aria-label="Add 3 hours overtime to today"
+                className="min-h-[44px] sm:min-w-[52px] px-2 sm:px-3 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-mono tabular-nums text-xs font-semibold inline-flex items-center justify-center hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70 transition-colors whitespace-nowrap"
+              >
+                +3h
               </button>
             </div>
           </div>
@@ -491,14 +532,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       {/* Quiet minimal footer summary below hero */}
       <div className="flex flex-wrap items-center justify-between gap-4 px-1 text-xs text-slate-500 dark:text-slate-400">
         {payslips.length === 0 ? (
-          <span>No saved monthly payslips yet</span>
+          <span>{t(lang, 'noSavedPayslipsYet')}</span>
         ) : (
           <button
             type="button"
             onClick={() => onOpenBreakdown('payslips')}
             className="hover:text-slate-800 dark:hover:text-slate-200 hover:underline underline-offset-4 py-1"
           >
-            {payslips.length} saved monthly {payslips.length === 1 ? 'payslip' : 'payslips'}
+            {savedSlipsCountText}
           </button>
         )}
         <button
@@ -506,7 +547,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           onClick={() => onOpenBreakdown('trend')}
           className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline underline-offset-4 py-1"
         >
-          Trend &amp; Payslips
+          {t(lang, 'trendAndPayslips')}
         </button>
       </div>
     </div>

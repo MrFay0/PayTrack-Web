@@ -8,21 +8,32 @@ import {
   TrendingUp,
   Layers,
   CalendarDays,
+  Printer,
+  Gift,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   CyclePayrollBreakdown,
+  MonthlyAdjustment,
   PayCycleInfo,
   PayrollConfig,
   Payslip,
 } from '../types/payroll';
 import {
-  formatCurrency,
-  formatRangeShort,
   generateCycle,
   calculateCyclePayroll,
   buildPayslipFromBreakdown,
 } from '../lib/payroll';
+import {
+  formatDisplayCurrency,
+  localizeMonthTitle,
+  localizeMonthTitleFromOrder,
+  localizeRangeShort,
+  t,
+} from '../lib/i18n';
 import { SalaryTrendChart } from './SalaryTrendChart';
+import { BufferedNumberInput } from './BufferedNumberInput';
+import type { PrintablePayslipData } from './PrintablePayslip';
 
 export type DrawerView = 'breakdown' | 'trend' | 'payslips';
 
@@ -33,10 +44,15 @@ interface BreakdownDrawerProps {
   currentCycle: PayCycleInfo;
   currentBreakdown: CyclePayrollBreakdown;
   currentConfig: PayrollConfig;
+  currentAdjustment?: MonthlyAdjustment | null;
   payslips: Payslip[];
+  lang: AppLanguage;
+  privacyHidden: boolean;
   onSaveManualPayslip: (slip: Payslip) => void;
   onDeletePayslip: (monthOrder: number) => void;
+  onSaveMonthlyAdjustment?: (adjustment: MonthlyAdjustment) => void;
   onOpenMonthInCalendar?: (monthOrder: number) => void;
+  onPrintPayslip: (slip: PrintablePayslipData) => void;
 }
 
 export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
@@ -46,15 +62,31 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
   currentCycle,
   currentBreakdown,
   currentConfig,
+  currentAdjustment,
   payslips,
+  lang,
+  privacyHidden,
   onSaveManualPayslip,
   onDeletePayslip,
+  onSaveMonthlyAdjustment,
   onOpenMonthInCalendar,
+  onPrintPayslip,
 }) => {
   const [view, setView] = useState<DrawerView>(initialView);
   const [inspectSlip, setInspectSlip] = useState<Payslip | null>(null);
   const [confirmDeleteMonth, setConfirmDeleteMonth] = useState<number | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showAdjEditor, setShowAdjEditor] = useState(false);
+  const [adjBonus, setAdjBonus] = useState(currentAdjustment?.bonusAmount ?? 0);
+  const [adjBonusLabel, setAdjBonusLabel] = useState(
+    currentAdjustment?.bonusLabel ?? ''
+  );
+  const [adjAdvance, setAdjAdvance] = useState(
+    currentAdjustment?.advanceAmount ?? 0
+  );
+  const [adjAdvanceLabel, setAdjAdvanceLabel] = useState(
+    currentAdjustment?.advanceLabel ?? ''
+  );
 
   useEffect(() => {
     if (open) {
@@ -62,8 +94,16 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
       setInspectSlip(null);
       setConfirmDeleteMonth(null);
       setShowAddForm(false);
+      setShowAdjEditor(false);
     }
   }, [open, initialView]);
+
+  useEffect(() => {
+    setAdjBonus(currentAdjustment?.bonusAmount ?? 0);
+    setAdjBonusLabel(currentAdjustment?.bonusLabel ?? '');
+    setAdjAdvance(currentAdjustment?.advanceAmount ?? 0);
+    setAdjAdvanceLabel(currentAdjustment?.advanceLabel ?? '');
+  }, [currentAdjustment, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,6 +135,7 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
   const [manualNote, setManualNote] = useState('');
 
   const symbol = currentConfig.currencySymbol;
+  const fmtMoney = (amt: number) => formatDisplayCurrency(amt, symbol, privacyHidden);
 
   const sortedPayslips = useMemo(
     () => [...payslips].sort((a, b) => b.monthOrder - a.monthOrder),
@@ -113,6 +154,107 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
   }, [sortedPayslips]);
 
   if (!open) return null;
+
+  const buildPrintableFromCurrent = (): PrintablePayslipData => ({
+    monthOrder: currentCycle.monthOrder,
+    monthTitle: currentCycle.monthTitle,
+    slipNumber: `PAY/${currentCycle.monthOrder}`,
+    periodStart: currentCycle.periodStart,
+    periodEnd: currentCycle.periodEnd,
+    cycleCalendarDays: currentCycle.dates.length,
+    companyName: currentConfig.companyName,
+    employeeName: currentConfig.employeeName,
+    employeeId: currentConfig.employeeId,
+    designation: currentConfig.designation,
+    currencySymbol: symbol,
+    workingDays: currentBreakdown.workingDays,
+    weeklyOffDays: currentBreakdown.weeklyOffDays,
+    holidayDays: currentBreakdown.holidayDays,
+    cOffDays: currentBreakdown.cOffDays,
+    absentDays: currentBreakdown.absentDays,
+    lateDays: currentBreakdown.lateDays,
+    otHours: currentBreakdown.otHours,
+    payableDays:
+      currentBreakdown.workingDays +
+      currentBreakdown.weeklyOffDays +
+      currentBreakdown.holidayDays +
+      currentBreakdown.cOffDays,
+    basicSalary: currentBreakdown.basicSalary,
+    houseRent: currentBreakdown.houseRent,
+    medicalAllowance: currentBreakdown.medicalAllowance,
+    otherAllowance: currentBreakdown.otherFixedAllowance,
+    attendanceBonus: currentBreakdown.attendanceBonusEarned,
+    oneTimeBonus: currentBreakdown.oneTimeBonus,
+    oneTimeBonusLabel: currentBreakdown.oneTimeBonusLabel,
+    otRate: currentBreakdown.otRate,
+    otAmount: currentBreakdown.otAmount,
+    transportAmount: currentBreakdown.transportAmount,
+    foodAmount: currentBreakdown.foodAmount,
+    grossEarnings: currentBreakdown.grossEarnings,
+    absentDeduction: currentBreakdown.absentDeduction,
+    taxDeduction: currentBreakdown.taxDeduction,
+    fixedDeduction: currentBreakdown.fixedDeduction,
+    advanceDeduction: currentBreakdown.advanceDeduction,
+    advanceLabel: currentBreakdown.advanceLabel,
+    totalDeductions: currentBreakdown.totalDeductions,
+    netPayable: currentBreakdown.netPayable,
+  });
+
+  const buildPrintableFromSlip = (slip: Payslip): PrintablePayslipData => ({
+    monthOrder: slip.monthOrder,
+    monthTitle: slip.monthTitle,
+    slipNumber: slip.slipNumber,
+    periodStart: slip.periodStart,
+    periodEnd: slip.periodEnd,
+    cycleCalendarDays: slip.cycleCalendarDays,
+    companyName: currentConfig.companyName,
+    employeeName: currentConfig.employeeName,
+    employeeId: currentConfig.employeeId,
+    designation: currentConfig.designation,
+    currencySymbol: symbol,
+    workingDays: slip.workingDays,
+    weeklyOffDays: slip.weeklyOffDays,
+    holidayDays: slip.holidayDays,
+    cOffDays: slip.cOffDays,
+    absentDays: slip.absentDays,
+    lateDays: slip.lateDays,
+    otHours: slip.otHours,
+    payableDays: slip.payableDays,
+    basicSalary: slip.basicSalary,
+    houseRent: slip.houseRent,
+    medicalAllowance: slip.medicalAllowance,
+    otherAllowance: slip.otherAllowance,
+    attendanceBonus: slip.attendanceBonus,
+    oneTimeBonus: slip.oneTimeBonus ?? 0,
+    oneTimeBonusLabel: slip.oneTimeBonusLabel ?? '',
+    otRate: slip.otRate,
+    otAmount: slip.otAmount,
+    transportAmount: slip.transportAmount,
+    foodAmount: slip.foodAmount,
+    grossEarnings: slip.grossEarnings,
+    absentDeduction: slip.absentDeduction,
+    taxDeduction: slip.taxDeduction,
+    fixedDeduction: slip.fixedDeduction,
+    advanceDeduction: slip.advanceDeduction ?? 0,
+    advanceLabel: slip.advanceLabel ?? '',
+    totalDeductions: slip.totalDeductions,
+    netPayable: slip.netPayable,
+    note: slip.note,
+  });
+
+  const handleSaveCurrentAdjustment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveMonthlyAdjustment) return;
+    onSaveMonthlyAdjustment({
+      monthOrder: currentCycle.monthOrder,
+      bonusAmount: Math.max(0, adjBonus),
+      bonusLabel: adjBonusLabel.trim(),
+      advanceAmount: Math.max(0, adjAdvance),
+      advanceLabel: adjAdvanceLabel.trim(),
+      updatedAt: Date.now(),
+    });
+    setShowAdjEditor(false);
+  };
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,6 +300,8 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
     medicalAllowance: number;
     otherAllowance: number;
     attendanceBonus: number;
+    oneTimeBonus: number;
+    oneTimeBonusLabel: string;
     otHours: number;
     otRate: number;
     otAmount: number;
@@ -169,6 +313,8 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
     absentFormula?: string;
     taxDeduction: number;
     fixedDeduction: number;
+    advanceDeduction: number;
+    advanceLabel: string;
     totalDeductions: number;
     netPayable: number;
     workingDays: number;
@@ -188,9 +334,11 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
           </p>
         </div>
         <div className="text-right">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Net Pay</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t(lang, 'netPay')}
+          </p>
           <p className="font-mono tabular-nums text-lg font-semibold text-emerald-700 dark:text-emerald-400">
-            {formatCurrency(data.netPayable, symbol)}
+            {fmtMoney(data.netPayable)}
           </p>
         </div>
       </div>
@@ -231,32 +379,58 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
       {/* Earnings */}
       <div className="space-y-2.5">
         <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Earnings
+          {t(lang, 'earnings')}
         </p>
         <div className="space-y-2 text-sm">
-          <LineRow label="Basic Salary" value={formatCurrency(data.basicSalary, symbol)} />
-          <LineRow label="House Rent" value={formatCurrency(data.houseRent, symbol)} />
-          <LineRow label="Medical Allowance" value={formatCurrency(data.medicalAllowance, symbol)} />
+          <LineRow label={t(lang, 'basicSalary')} value={fmtMoney(data.basicSalary)} />
+          <LineRow label={t(lang, 'houseRent')} value={fmtMoney(data.houseRent)} />
+          <LineRow
+            label={t(lang, 'medicalAllowance')}
+            value={fmtMoney(data.medicalAllowance)}
+          />
           {data.otherAllowance > 0 && (
-            <LineRow label="Other Allowance" value={formatCurrency(data.otherAllowance, symbol)} />
+            <LineRow
+              label={t(lang, 'otherAllowance')}
+              value={fmtMoney(data.otherAllowance)}
+            />
           )}
           {data.attendanceBonus > 0 && (
-            <LineRow label="Attendance Bonus" value={formatCurrency(data.attendanceBonus, symbol)} />
+            <LineRow
+              label={t(lang, 'attendanceBonus')}
+              value={fmtMoney(data.attendanceBonus)}
+            />
+          )}
+          {data.oneTimeBonus > 0 && (
+            <LineRow
+              label={
+                data.oneTimeBonusLabel
+                  ? `${t(lang, 'oneTimeBonus')} (${data.oneTimeBonusLabel})`
+                  : t(lang, 'oneTimeBonus')
+              }
+              value={`+${fmtMoney(data.oneTimeBonus)}`}
+              accent
+            />
           )}
           <LineRow
-            label={`Overtime (${data.otHours}h × ${formatCurrency(data.otRate, symbol)})`}
-            value={formatCurrency(data.otAmount, symbol)}
+            label={`${t(lang, 'overtime')} (${data.otHours}h × ${fmtMoney(data.otRate)})`}
+            value={fmtMoney(data.otAmount)}
           />
           {data.transportAmount > 0 && (
-            <LineRow label="Transport Allowance" value={formatCurrency(data.transportAmount, symbol)} />
+            <LineRow
+              label={t(lang, 'transportAllowance')}
+              value={fmtMoney(data.transportAmount)}
+            />
           )}
           {data.foodAmount > 0 && (
-            <LineRow label="Food Allowance" value={formatCurrency(data.foodAmount, symbol)} />
+            <LineRow
+              label={t(lang, 'foodAllowance')}
+              value={fmtMoney(data.foodAmount)}
+            />
           )}
           <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-medium text-slate-900 dark:text-slate-100">
-            <span>Gross Earnings</span>
+            <span>{t(lang, 'grossEarnings')}</span>
             <span className="font-mono tabular-nums">
-              {formatCurrency(data.grossEarnings, symbol)}
+              {fmtMoney(data.grossEarnings)}
             </span>
           </div>
         </div>
@@ -266,18 +440,20 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
       {data.totalDeductions > 0 && (
         <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Deductions
+            {t(lang, 'deductions')}
           </p>
           <div className="space-y-2 text-sm text-slate-500 dark:text-slate-400">
             {data.absentDeduction > 0 && (
               <div>
                 <div className="flex items-center justify-between gap-4">
-                  <span>Absent Adjustment ({data.absentDays}d)</span>
+                  <span>
+                    {t(lang, 'absentAdjustment')} ({data.absentDays}d)
+                  </span>
                   <span className="font-mono tabular-nums">
-                    -{formatCurrency(data.absentDeduction, symbol)}
+                    -{fmtMoney(data.absentDeduction)}
                   </span>
                 </div>
-                {data.absentFormula && (
+                {data.absentFormula && !privacyHidden && (
                   <p className="text-[11px] text-slate-400 dark:text-slate-500 font-mono mt-0.5">
                     {data.absentFormula}
                   </p>
@@ -286,24 +462,36 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
             )}
             {data.taxDeduction > 0 && (
               <div className="flex items-center justify-between gap-4">
-                <span>Tax / PF</span>
+                <span>{t(lang, 'taxPf')}</span>
                 <span className="font-mono tabular-nums">
-                  -{formatCurrency(data.taxDeduction, symbol)}
+                  -{fmtMoney(data.taxDeduction)}
                 </span>
               </div>
             )}
             {data.fixedDeduction > 0 && (
               <div className="flex items-center justify-between gap-4">
-                <span>Fixed Deduction</span>
+                <span>{t(lang, 'fixedDeduction')}</span>
                 <span className="font-mono tabular-nums">
-                  -{formatCurrency(data.fixedDeduction, symbol)}
+                  -{fmtMoney(data.fixedDeduction)}
+                </span>
+              </div>
+            )}
+            {data.advanceDeduction > 0 && (
+              <div className="flex items-center justify-between gap-4">
+                <span>
+                  {data.advanceLabel
+                    ? `${t(lang, 'salaryAdvance')} (${data.advanceLabel})`
+                    : t(lang, 'salaryAdvance')}
+                </span>
+                <span className="font-mono tabular-nums">
+                  -{fmtMoney(data.advanceDeduction)}
                 </span>
               </div>
             )}
             <div className="pt-1.5 flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>Total Deductions</span>
+              <span>{t(lang, 'totalDeductions')}</span>
               <span className="font-mono tabular-nums">
-                -{formatCurrency(data.totalDeductions, symbol)}
+                -{fmtMoney(data.totalDeductions)}
               </span>
             </div>
           </div>
@@ -313,10 +501,10 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
       {/* Net Total */}
       <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4 flex items-center justify-between">
         <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-          Net Payable
+          {t(lang, 'netPayable')}
         </span>
         <span className="font-mono tabular-nums text-xl font-semibold text-emerald-700 dark:text-emerald-400">
-          {formatCurrency(data.netPayable, symbol)}
+          {fmtMoney(data.netPayable)}
         </span>
       </div>
     </div>
@@ -324,7 +512,7 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-950/50 backdrop-blur-xs"
+      className="no-print fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-950/50 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -343,20 +531,26 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectSlip(null)}
-                aria-label="Back to payslips"
+                aria-label={t(lang, 'backToPayslips')}
                 className="min-h-[40px] min-w-[40px] -ml-2 flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
             )}
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-              {inspectSlip ? inspectSlip.monthTitle : 'Detailed Breakdown'}
+              {inspectSlip
+                ? localizeMonthTitleFromOrder(
+                    inspectSlip.monthOrder,
+                    inspectSlip.monthTitle,
+                    lang
+                  )
+                : t(lang, 'detailedBreakdown')}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close detailed breakdown"
+            aria-label={t(lang, 'closeDetailedBreakdown')}
             className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -370,38 +564,40 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => setView('breakdown')}
-                className={`min-h-[40px] px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   view === 'breakdown'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5" />
-                <span>This Month</span>
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>{t(lang, 'thisMonth')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setView('trend')}
-                className={`min-h-[40px] px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   view === 'trend'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                <TrendingUp className="w-3.5 h-3.5" />
-                <span>Net Trend</span>
+                <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                <span>{t(lang, 'netTrend')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setView('payslips')}
-                className={`min-h-[40px] px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                className={`min-h-[40px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   view === 'payslips'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Payslips ({sortedPayslips.length})</span>
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {t(lang, 'payslipsTab')} ({sortedPayslips.length})
+                </span>
               </button>
             </div>
           </div>
@@ -410,15 +606,25 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 pb-safe">
           {inspectSlip ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
               {renderBreakdownTable({
-                title: inspectSlip.monthTitle,
-                subtitle: `${formatRangeShort(inspectSlip.periodStart, inspectSlip.periodEnd)} · ${inspectSlip.cycleCalendarDays} days · ${inspectSlip.slipNumber}`,
+                title: localizeMonthTitleFromOrder(
+                  inspectSlip.monthOrder,
+                  inspectSlip.monthTitle,
+                  lang
+                ),
+                subtitle: `${localizeRangeShort(
+                  inspectSlip.periodStart,
+                  inspectSlip.periodEnd,
+                  lang
+                )} · ${inspectSlip.cycleCalendarDays}d · ${inspectSlip.slipNumber}`,
                 basicSalary: inspectSlip.basicSalary,
                 houseRent: inspectSlip.houseRent,
                 medicalAllowance: inspectSlip.medicalAllowance,
                 otherAllowance: inspectSlip.otherAllowance,
                 attendanceBonus: inspectSlip.attendanceBonus,
+                oneTimeBonus: inspectSlip.oneTimeBonus ?? 0,
+                oneTimeBonusLabel: inspectSlip.oneTimeBonusLabel ?? '',
                 otHours: inspectSlip.otHours,
                 otRate: inspectSlip.otRate,
                 otAmount: inspectSlip.otAmount,
@@ -429,6 +635,8 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                 absentDeduction: inspectSlip.absentDeduction,
                 taxDeduction: inspectSlip.taxDeduction,
                 fixedDeduction: inspectSlip.fixedDeduction,
+                advanceDeduction: inspectSlip.advanceDeduction ?? 0,
+                advanceLabel: inspectSlip.advanceLabel ?? '',
                 totalDeductions: inspectSlip.totalDeductions,
                 netPayable: inspectSlip.netPayable,
                 workingDays: inspectSlip.workingDays,
@@ -437,53 +645,171 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                 cOffDays: inspectSlip.cOffDays,
                 lateDays: inspectSlip.lateDays,
               })}
-              {onOpenMonthInCalendar && (
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    onOpenMonthInCalendar(inspectSlip.monthOrder);
-                    onClose();
-                  }}
-                  className="w-full min-h-[46px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  onClick={() => onPrintPayslip(buildPrintableFromSlip(inspectSlip))}
+                  className="w-full min-h-[46px] px-4 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors"
                 >
-                  <CalendarDays className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                  <span>Open {inspectSlip.monthTitle} in Calendar</span>
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>{t(lang, 'printSavePdf')}</span>
                 </button>
-              )}
+                {onOpenMonthInCalendar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenMonthInCalendar(inspectSlip.monthOrder);
+                      onClose();
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <CalendarDays className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>{t(lang, 'openInCalendar')}</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : view === 'breakdown' ? (
-            renderBreakdownTable({
-              title: currentCycle.monthTitle,
-              subtitle: `${formatRangeShort(currentCycle.periodStart, currentCycle.periodEnd)} · ${currentCycle.dates.length} days · Live estimate`,
-              basicSalary: currentBreakdown.basicSalary,
-              houseRent: currentBreakdown.houseRent,
-              medicalAllowance: currentBreakdown.medicalAllowance,
-              otherAllowance: currentBreakdown.otherFixedAllowance,
-              attendanceBonus: currentBreakdown.attendanceBonusEarned,
-              otHours: currentBreakdown.otHours,
-              otRate: currentBreakdown.otRate,
-              otAmount: currentBreakdown.otAmount,
-              transportAmount: currentBreakdown.transportAmount,
-              foodAmount: currentBreakdown.foodAmount,
-              grossEarnings: currentBreakdown.grossEarnings,
-              absentDays: currentBreakdown.absentDays,
-              absentDeduction: currentBreakdown.absentDeduction,
-              absentFormula: currentBreakdown.absentFormulaLabel,
-              taxDeduction: currentBreakdown.taxDeduction,
-              fixedDeduction: currentBreakdown.fixedDeduction,
-              totalDeductions: currentBreakdown.totalDeductions,
-              netPayable: currentBreakdown.netPayable,
-              workingDays: currentBreakdown.workingDays,
-              weeklyOffDays: currentBreakdown.weeklyOffDays,
-              holidayDays: currentBreakdown.holidayDays,
-              cOffDays: currentBreakdown.cOffDays,
-              lateDays: currentBreakdown.lateDays,
-            })
+            <div className="space-y-4">
+              {renderBreakdownTable({
+                title: localizeMonthTitle(
+                  currentCycle.year,
+                  currentCycle.month1Based,
+                  lang
+                ),
+                subtitle: `${localizeRangeShort(
+                  currentCycle.periodStart,
+                  currentCycle.periodEnd,
+                  lang
+                )} · ${currentCycle.dates.length}d · ${t(lang, 'liveEstimate')}`,
+                basicSalary: currentBreakdown.basicSalary,
+                houseRent: currentBreakdown.houseRent,
+                medicalAllowance: currentBreakdown.medicalAllowance,
+                otherAllowance: currentBreakdown.otherFixedAllowance,
+                attendanceBonus: currentBreakdown.attendanceBonusEarned,
+                oneTimeBonus: currentBreakdown.oneTimeBonus,
+                oneTimeBonusLabel: currentBreakdown.oneTimeBonusLabel,
+                otHours: currentBreakdown.otHours,
+                otRate: currentBreakdown.otRate,
+                otAmount: currentBreakdown.otAmount,
+                transportAmount: currentBreakdown.transportAmount,
+                foodAmount: currentBreakdown.foodAmount,
+                grossEarnings: currentBreakdown.grossEarnings,
+                absentDays: currentBreakdown.absentDays,
+                absentDeduction: currentBreakdown.absentDeduction,
+                absentFormula: currentBreakdown.absentFormulaLabel,
+                taxDeduction: currentBreakdown.taxDeduction,
+                fixedDeduction: currentBreakdown.fixedDeduction,
+                advanceDeduction: currentBreakdown.advanceDeduction,
+                advanceLabel: currentBreakdown.advanceLabel,
+                totalDeductions: currentBreakdown.totalDeductions,
+                netPayable: currentBreakdown.netPayable,
+                workingDays: currentBreakdown.workingDays,
+                weeklyOffDays: currentBreakdown.weeklyOffDays,
+                holidayDays: currentBreakdown.holidayDays,
+                cOffDays: currentBreakdown.cOffDays,
+                lateDays: currentBreakdown.lateDays,
+              })}
+
+              {/* Quick action bar: Print PDF + Bonus/Advance editor */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onPrintPayslip(buildPrintableFromCurrent())}
+                  className="w-full min-h-[46px] px-4 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors"
+                >
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>{t(lang, 'printSavePdf')}</span>
+                </button>
+                {onSaveMonthlyAdjustment && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAdjEditor((prev) => !prev)}
+                    className="w-full min-h-[46px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Gift className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    <span>{t(lang, 'editBonusAdvance')}</span>
+                  </button>
+                )}
+              </div>
+
+              {showAdjEditor && onSaveMonthlyAdjustment && (
+                <form
+                  onSubmit={handleSaveCurrentAdjustment}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {t(lang, 'monthlyAdjustmentsTitle')}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t(lang, 'monthlyAdjustmentsSubtitle')}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <BufferedNumberInput
+                      label={`${t(lang, 'oneTimeBonus')} (${symbol})`}
+                      value={adjBonus}
+                      onChange={setAdjBonus}
+                    />
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        {t(lang, 'bonusLabelField')}
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        placeholder={t(lang, 'bonusPlaceholder')}
+                        value={adjBonusLabel}
+                        onChange={(e) => setAdjBonusLabel(e.target.value)}
+                        className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                      />
+                    </label>
+                    <BufferedNumberInput
+                      label={`${t(lang, 'salaryAdvance')} (${symbol})`}
+                      value={adjAdvance}
+                      onChange={setAdjAdvance}
+                    />
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        {t(lang, 'advanceLabelField')}
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        placeholder={t(lang, 'advancePlaceholder')}
+                        value={adjAdvanceLabel}
+                        onChange={(e) => setAdjAdvanceLabel(e.target.value)}
+                        className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdjEditor(false)}
+                      className="min-h-[42px] px-3 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800"
+                    >
+                      {t(lang, 'cancel')}
+                    </button>
+                    <button
+                      type="submit"
+                      className="min-h-[42px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                    >
+                      {t(lang, 'saveAdjustments')}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           ) : view === 'trend' ? (
             <div className="space-y-6">
               <SalaryTrendChart
                 payslips={sortedPayslips}
                 currencySymbol={symbol}
+                lang={lang}
+                privacyHidden={privacyHidden}
                 liveCurrentPoint={
                   currentBreakdown.netPayable > 0
                     ? {
@@ -498,18 +824,18 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                 <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
                   <div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Average Saved Net
+                      {t(lang, 'averageSavedNet')}
                     </p>
                     <p className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                      {formatCurrency(avgNetPay, symbol)}
+                      {fmtMoney(avgNetPay)}
                     </p>
                   </div>
                   <div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Highest Saved Month
+                      {t(lang, 'highestSavedMonth')}
                     </p>
                     <p className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                      {formatCurrency(maxNetPay, symbol)}
+                      {fmtMoney(maxNetPay)}
                     </p>
                   </div>
                 </div>
@@ -519,7 +845,7 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Tap a month to inspect its breakdown
+                  {t(lang, 'tapMonthToInspect')}
                 </p>
                 <button
                   type="button"
@@ -527,7 +853,7 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                   className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{showAddForm ? 'Cancel' : 'Add Month'}</span>
+                  <span>{showAddForm ? t(lang, 'cancel') : t(lang, 'addMonth')}</span>
                 </button>
               </div>
 
@@ -537,11 +863,13 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                   className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3"
                 >
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    Log a Monthly Payslip
+                    {t(lang, 'logMonthlyPayslip')}
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <label className="block col-span-2 sm:col-span-1">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Month</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'monthLabel')}
+                      </span>
                       <input
                         type="month"
                         value={manualMonth}
@@ -551,7 +879,9 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Working Days</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'workingDays')}
+                      </span>
                       <input
                         type="number"
                         step="0.5"
@@ -563,7 +893,9 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">OT Hours</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'overtimeHours')}
+                      </span>
                       <input
                         type="number"
                         step="0.5"
@@ -574,7 +906,9 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Absent Days</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'absentDays')}
+                      </span>
                       <input
                         type="number"
                         step="0.5"
@@ -586,7 +920,9 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Weekly Off</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'weeklyOff')}
+                      </span>
                       <input
                         type="number"
                         step="0.5"
@@ -598,7 +934,9 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Holidays</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'holidays')}
+                      </span>
                       <input
                         type="number"
                         step="0.5"
@@ -612,7 +950,9 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">C-Off / Late</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        C-Off / Late
+                      </span>
                       <div className="mt-1 grid grid-cols-2 gap-2">
                         <input
                           type="number"
@@ -635,10 +975,12 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       </div>
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Note</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {t(lang, 'noteOptional')}
+                      </span>
                       <input
                         type="text"
-                        placeholder="Optional note"
+                        placeholder={t(lang, 'optional')}
                         value={manualNote}
                         onChange={(e) => setManualNote(e.target.value)}
                         className="mt-1 w-full h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-sm text-slate-900 dark:text-slate-100"
@@ -649,7 +991,7 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                     type="submit"
                     className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors"
                   >
-                    Save Payslip
+                    {t(lang, 'savePayslip')}
                   </button>
                 </form>
               )}
@@ -657,10 +999,10 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
               {sortedPayslips.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 text-center">
                   <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                    No saved payslips yet
+                    {t(lang, 'emptyPayslipsTitle')}
                   </p>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Track attendance in Calendar and tap Save Month, or add a past month above.
+                    {t(lang, 'emptyPayslipsHint')}
                   </p>
                 </div>
               ) : (
@@ -668,7 +1010,7 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                   {sortedPayslips.map((slip) => (
                     <div
                       key={slip.monthOrder}
-                      className="flex items-center justify-between gap-3 py-3"
+                      className="flex items-center justify-between gap-2 py-3"
                     >
                       <button
                         type="button"
@@ -677,23 +1019,44 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                       >
                         <div className="flex items-baseline justify-between gap-3">
                           <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {slip.monthTitle}
+                            {localizeMonthTitleFromOrder(
+                              slip.monthOrder,
+                              slip.monthTitle,
+                              lang
+                            )}
                           </span>
                           <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100 shrink-0">
-                            {formatCurrency(slip.netPayable, symbol)}
+                            {fmtMoney(slip.netPayable)}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                           <span>Work {slip.workingDays}d</span>
                           <span aria-hidden="true">·</span>
                           <span>OT {slip.otHours}h</span>
+                          {(slip.oneTimeBonus ?? 0) > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-emerald-700 dark:text-emerald-400">
+                                +{fmtMoney(slip.oneTimeBonus ?? 0)}
+                              </span>
+                            </>
+                          )}
                           {slip.totalDeductions > 0 && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span>Ded. {formatCurrency(slip.totalDeductions, symbol)}</span>
+                              <span>Ded. {fmtMoney(slip.totalDeductions)}</span>
                             </>
                           )}
                         </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onPrintPayslip(buildPrintableFromSlip(slip))}
+                        aria-label={`Print ${slip.monthTitle} payslip`}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        <Printer className="w-4 h-4" />
                       </button>
 
                       {confirmDeleteMonth === slip.monthOrder ? (
@@ -706,14 +1069,14 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
                             }}
                             className="min-h-[36px] px-2.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium"
                           >
-                            Remove
+                            {t(lang, 'remove')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteMonth(null)}
                             className="min-h-[36px] px-2 rounded-lg text-xs text-slate-500"
                           >
-                            Cancel
+                            {t(lang, 'cancel')}
                           </button>
                         </div>
                       ) : (
@@ -738,10 +1101,20 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
   );
 };
 
-const LineRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+const LineRow: React.FC<{ label: string; value: string; accent?: boolean }> = ({
+  label,
+  value,
+  accent = false,
+}) => (
   <div className="flex items-center justify-between gap-4 text-slate-700 dark:text-slate-300">
     <span>{label}</span>
-    <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+    <span
+      className={`font-mono tabular-nums ${
+        accent
+          ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+          : 'text-slate-900 dark:text-slate-100'
+      }`}
+    >
       {value}
     </span>
   </div>

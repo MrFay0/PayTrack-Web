@@ -8,10 +8,14 @@ import {
   Sun,
   Moon,
   WifiOff,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   AppTab,
   AttendanceDay,
+  MonthlyAdjustment,
   PayrollConfig,
   Payslip,
   SalaryRevision,
@@ -23,6 +27,7 @@ import {
   todayDateKey,
 } from './lib/payroll';
 import { getEffectiveAttendanceDay } from './lib/uxHelpers';
+import { getTabLabel, LANG_STORAGE_KEY, t } from './lib/i18n';
 import {
   getOfflineBangladeshHolidays,
   refreshBangladeshHolidaysOnline,
@@ -34,8 +39,10 @@ import {
   hydrateFromIndexedDB,
   loadInstantSnapshot,
   persistAttendanceDayToIDB,
+  persistAttendanceDaysBatchToIDB,
   persistConfigToIDB,
   persistHolidaysToIDB,
+  persistMonthlyAdjustmentsToIDB,
   persistPayslipToIDB,
   persistRevisionToIDB,
   persistSyncMetaToIDB,
@@ -71,18 +78,21 @@ import { CalendarTab } from './components/CalendarTab';
 import { ConfigTab } from './components/ConfigTab';
 import { CloudTab } from './components/CloudTab';
 import { BreakdownDrawer, type DrawerView } from './components/BreakdownDrawer';
+import {
+  PrintablePayslip,
+  type PrintablePayslipData,
+} from './components/PrintablePayslip';
 
 const THEME_STORAGE_KEY = 'paytrack_theme_v1';
 
 const TABS: {
   id: AppTab;
-  label: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'overview', label: 'Overview', icon: Wallet },
-  { id: 'calendar', label: 'Calendar', icon: CalendarDays },
-  { id: 'config', label: 'Config', icon: SlidersHorizontal },
-  { id: 'cloud', label: 'Cloud', icon: Cloud },
+  { id: 'overview', icon: Wallet },
+  { id: 'calendar', icon: CalendarDays },
+  { id: 'config', icon: SlidersHorizontal },
+  { id: 'cloud', icon: Cloud },
 ];
 
 export function App() {
@@ -97,6 +107,31 @@ export function App() {
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [breakdownView, setBreakdownView] = useState<DrawerView>('breakdown');
   const [calendarTargetMonth, setCalendarTargetMonth] = useState<number | null>(null);
+  const [privacyHidden, setPrivacyHidden] = useState(false);
+  const [printSlip, setPrintSlip] = useState<PrintablePayslipData | null>(null);
+
+  // Language state (English / Bangla), persisted locally
+  const [lang, setLang] = useState<AppLanguage>(() => {
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+      return saved === 'bn' ? 'bn' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // ignore
+    }
+  }, [lang]);
+
+  const toggleLanguage = useCallback(() => {
+    setLang((prev) => (prev === 'en' ? 'bn' : 'en'));
+  }, []);
 
   // Auth state — mandatory login gate
   const [authReady, setAuthReady] = useState<boolean>(() => !useFirebaseAuth);
@@ -387,6 +422,9 @@ export function App() {
     return generateCycle(year, month1Based, data.config.cycleStartDay);
   }, [data.config.cycleStartDay]);
 
+  const currentMonthlyAdjustment =
+    data.monthlyAdjustments[currentCycle.monthOrder] ?? null;
+
   const { config: currentEffectiveConfig, breakdown: currentBreakdown } = useMemo(
     () =>
       calculateCycleFromCalendar(
@@ -394,9 +432,17 @@ export function App() {
         data.config,
         data.revisions,
         data.attendance,
-        data.holidays
+        data.holidays,
+        currentMonthlyAdjustment
       ),
-    [currentCycle, data.config, data.revisions, data.attendance, data.holidays]
+    [
+      currentCycle,
+      data.config,
+      data.revisions,
+      data.attendance,
+      data.holidays,
+      currentMonthlyAdjustment,
+    ]
   );
 
   const todayKey = todayDateKey();
@@ -452,6 +498,60 @@ export function App() {
       });
     },
     [updateData]
+  );
+
+  const handleBatchSaveAttendanceDays = useCallback(
+    (days: AttendanceDay[]) => {
+      const scopeId = activeAccountIdRef.current;
+      if (!scopeId || days.length === 0) return;
+      updateData((prev) => {
+        const nextAttendance = { ...prev.attendance };
+        for (const day of days) {
+          nextAttendance[day.dateKey] = day;
+        }
+        const syncMeta = { ...prev.syncMeta, hasPendingChanges: true };
+        void persistAttendanceDaysBatchToIDB(scopeId, days);
+        void persistSyncMetaToIDB(scopeId, syncMeta);
+        return { ...prev, attendance: nextAttendance, syncMeta };
+      });
+      showToast(
+        lang === 'bn'
+          ? `${days.length}টি দিন একসাথে আপডেট হয়েছে`
+          : `Updated ${days.length} ${days.length === 1 ? 'day' : 'days'}`
+      );
+    },
+    [lang, showToast, updateData]
+  );
+
+  const handleSaveMonthlyAdjustment = useCallback(
+    (adjustment: MonthlyAdjustment) => {
+      const scopeId = activeAccountIdRef.current;
+      if (!scopeId) return;
+      const isZero =
+        adjustment.bonusAmount <= 0 && adjustment.advanceAmount <= 0;
+      updateData((prev) => {
+        const nextAdjustments = { ...prev.monthlyAdjustments };
+        if (isZero) {
+          delete nextAdjustments[adjustment.monthOrder];
+        } else {
+          nextAdjustments[adjustment.monthOrder] = adjustment;
+        }
+        const syncMeta = { ...prev.syncMeta, hasPendingChanges: true };
+        void persistMonthlyAdjustmentsToIDB(scopeId, nextAdjustments);
+        void persistSyncMetaToIDB(scopeId, syncMeta);
+        return { ...prev, monthlyAdjustments: nextAdjustments, syncMeta };
+      });
+      showToast(
+        isZero
+          ? lang === 'bn'
+            ? 'মাসিক বোনাস ও অগ্রিম মুছে ফেলা হয়েছে'
+            : 'Cleared monthly bonus & advance'
+          : lang === 'bn'
+            ? 'মাসিক বোনাস ও অগ্রিম সেভ হয়েছে'
+            : 'Saved monthly bonus & advance'
+      );
+    },
+    [lang, showToast, updateData]
   );
 
   const handleSavePayslip = useCallback(
@@ -547,6 +647,7 @@ export function App() {
         ...prev,
         payslips: [],
         attendance: {},
+        monthlyAdjustments: {},
         syncMeta: { ...prev.syncMeta, hasPendingChanges: true },
       };
       void replaceAllInIDB(scopeId, next);
@@ -696,6 +797,7 @@ export function App() {
       payslips: dataRef.current.payslips,
       attendance: dataRef.current.attendance,
       revisions: dataRef.current.revisions,
+      monthlyAdjustments: dataRef.current.monthlyAdjustments,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -735,6 +837,11 @@ export function App() {
                   (a, b) => a.effectiveMonthOrder - b.effectiveMonthOrder
                 )
               : prev.revisions,
+            monthlyAdjustments:
+              parsed.monthlyAdjustments &&
+              typeof parsed.monthlyAdjustments === 'object'
+                ? parsed.monthlyAdjustments
+                : prev.monthlyAdjustments,
             syncMeta: { ...prev.syncMeta, hasPendingChanges: true },
           };
           void replaceAllInIDB(scopeId, next);
@@ -755,7 +862,7 @@ export function App() {
         <div className="text-center space-y-2">
           <p className="text-lg font-bold tracking-tight">PayTrack</p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Checking account...
+            {t(lang, 'checkingAccount')}
           </p>
         </div>
       </div>
@@ -768,6 +875,8 @@ export function App() {
       <AuthGate
         isOnline={isOnline}
         darkMode={darkMode}
+        lang={lang}
+        onToggleLanguage={toggleLanguage}
         onToggleDarkMode={() => setDarkMode((prev) => !prev)}
         onSignInGoogle={handleSignInGoogle}
         onSignInApple={handleSignInApple}
@@ -779,210 +888,265 @@ export function App() {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Top Bar: 3-zone contract on desktop, compact 52px header on mobile */}
-      <header className="sticky top-0 z-30 h-14 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
-        <div className="max-w-5xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-element brand wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('overview')}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
-          >
-            PayTrack
-          </button>
+    <>
+      <div className="no-print min-h-dvh flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        {/* Top Bar: 3-zone contract on desktop, compact 56px header on mobile */}
+        <header className="sticky top-0 z-30 h-14 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+          <div className="max-w-5xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
+            {/* Zone 1: Single-element brand wordmark */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('overview')}
+              className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
+            >
+              PayTrack
+            </button>
 
-          {/* Zone 2: Desktop 4 clean text nav links */}
-          <nav
-            aria-label="Main navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
-          >
+            {/* Zone 2: Desktop 4 clean text nav links */}
+            <nav
+              aria-label="Main navigation"
+              className="hidden md:flex items-center gap-7 text-sm font-medium"
+            >
+              {TABS.map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                      active
+                        ? 'border-emerald-600 text-slate-900 dark:text-slate-50 font-semibold'
+                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {getTabLabel(tab.id, lang)}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Zone 3: Compact utility cluster (Install, Privacy Eye, EN/BN, Theme) */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <PWAInstallButton compact />
+              <button
+                type="button"
+                onClick={() => setPrivacyHidden((prev) => !prev)}
+                aria-label={t(
+                  lang,
+                  privacyHidden ? 'privacyShowAmounts' : 'privacyHideAmounts'
+                )}
+                aria-pressed={privacyHidden}
+                title={t(
+                  lang,
+                  privacyHidden ? 'privacyShowAmounts' : 'privacyHideAmounts'
+                )}
+                className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                  privacyHidden
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {privacyHidden ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={toggleLanguage}
+                aria-label={t(lang, 'switchLanguageLabel')}
+                className="min-h-[40px] px-2.5 flex items-center justify-center rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                {lang === 'en' ? 'বাং' : 'EN'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDarkMode((prev) => !prev)}
+                aria-label={t(lang, darkMode ? 'switchToLight' : 'switchToDark')}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 md:pb-12">
+          {!isOnline && (
+            <div className="mb-5 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 px-1">
+              <WifiOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>{t(lang, 'offlineBanner')}</span>
+            </div>
+          )}
+
+          {activeTab === 'overview' && (
+            <OverviewTab
+              currentCycle={currentCycle}
+              currentBreakdown={currentBreakdown}
+              config={currentEffectiveConfig}
+              payslips={data.payslips}
+              todayDay={todayDay}
+              todayHoliday={data.holidays[todayKey]}
+              lang={lang}
+              privacyHidden={privacyHidden}
+              onSaveAttendanceDay={handleSaveAttendanceDay}
+              onSaveConfig={handleSaveConfig}
+              onOpenBreakdown={openBreakdown}
+              onGoToCalendar={() => setActiveTab('calendar')}
+              onGoToConfig={() => setActiveTab('config')}
+            />
+          )}
+
+          {activeTab === 'calendar' && (
+            <CalendarTab
+              config={data.config}
+              revisions={data.revisions}
+              payslips={data.payslips}
+              attendance={data.attendance}
+              monthlyAdjustments={data.monthlyAdjustments}
+              holidays={data.holidays}
+              lang={lang}
+              privacyHidden={privacyHidden}
+              targetMonthOrder={calendarTargetMonth}
+              onConsumeTargetMonth={() => setCalendarTargetMonth(null)}
+              onSaveAttendanceDay={handleSaveAttendanceDay}
+              onBatchSaveAttendanceDays={handleBatchSaveAttendanceDays}
+              onSaveMonthlyAdjustment={handleSaveMonthlyAdjustment}
+              onSaveMonthPayslip={handleSavePayslip}
+              onYearViewed={(year) => void ensureHolidaysForYear(year, false)}
+            />
+          )}
+
+          {activeTab === 'config' && (
+            <ConfigTab
+              config={data.config}
+              revisions={data.revisions}
+              holidayCount={Object.keys(data.holidays).length}
+              holidaySyncStatus={holidaySyncStatus}
+              lang={lang}
+              onSaveConfig={handleSaveConfig}
+              onScheduleSalaryChange={handleScheduleSalaryChange}
+              onDeleteSalaryRevision={handleDeleteSalaryRevision}
+              onRefreshHolidays={() =>
+                void ensureHolidaysForYear(new Date().getFullYear(), true)
+              }
+              onClearLocalRecords={handleClearLocalRecords}
+            />
+          )}
+
+          {activeTab === 'cloud' && (
+            <CloudTab
+              isOnline={isOnline}
+              user={user}
+              localAccount={localAccount}
+              syncing={syncing}
+              syncMeta={data.syncMeta}
+              statusMessage={cloudStatus}
+              payslipsCount={data.payslips.length}
+              attendanceCount={Object.keys(data.attendance).length}
+              revisionsCount={data.revisions.length}
+              lang={lang}
+              onSignInGoogle={() => {
+                void handleSignInGoogle().catch((err) => {
+                  setCloudStatus(
+                    err instanceof Error
+                      ? err.message
+                      : 'Google Sign-In cancelled or failed'
+                  );
+                });
+              }}
+              onSignInApple={() => {
+                void handleSignInApple().catch((err) => {
+                  setCloudStatus(
+                    err instanceof Error
+                      ? err.message
+                      : 'Apple Sign-In cancelled or failed'
+                  );
+                });
+              }}
+              onSignInPassword={handleSignInPassword}
+              onRegisterPassword={handleRegisterPassword}
+              onSignOut={() => void handleSignOut()}
+              onSyncNow={() => {
+                if (user) void runCloudPush(user.uid, true);
+              }}
+              onRestoreFromCloud={() => void handleRestoreFromCloud()}
+              onExportJson={handleExportJson}
+              onImportJson={(file) => void handleImportJson(file)}
+            />
+          )}
+        </main>
+
+        {/* Mobile Bottom 4-Tab Bar */}
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
+        >
+          <div className="grid grid-cols-4 h-15">
             {TABS.map((tab) => {
+              const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                  className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                     active
-                      ? 'border-emerald-600 text-slate-900 dark:text-slate-50 font-semibold'
-                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  {tab.label}
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[11px] font-medium tracking-tight">
+                    {getTabLabel(tab.id, lang)}
+                  </span>
                 </button>
               );
             })}
-          </nav>
-
-          {/* Zone 3: Single utility/install area */}
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton compact />
-            <button
-              type="button"
-              onClick={() => setDarkMode((prev) => !prev)}
-              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
           </div>
-        </div>
-      </header>
+        </nav>
 
-      {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 md:pb-12">
-        {!isOnline && (
-          <div className="mb-5 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 px-1">
-            <WifiOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span>Offline mode · All changes are saved locally on this device</span>
+        {/* Detailed Breakdown Drawer / Modal */}
+        <BreakdownDrawer
+          open={breakdownOpen}
+          initialView={breakdownView}
+          onClose={() => setBreakdownOpen(false)}
+          currentCycle={currentCycle}
+          currentBreakdown={currentBreakdown}
+          currentConfig={currentEffectiveConfig}
+          currentAdjustment={currentMonthlyAdjustment}
+          payslips={data.payslips}
+          lang={lang}
+          privacyHidden={privacyHidden}
+          onSaveManualPayslip={handleSavePayslip}
+          onSaveMonthlyAdjustment={handleSaveMonthlyAdjustment}
+          onDeletePayslip={handleDeletePayslip}
+          onOpenMonthInCalendar={handleOpenMonthInCalendar}
+          onPrintPayslip={(slipData) => setPrintSlip(slipData)}
+        />
+
+        {/* Quiet Toast Feedback */}
+        {toast && (
+          <div
+            role="status"
+            className="pointer-events-none fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-lg whitespace-nowrap"
+          >
+            {toast}
           </div>
         )}
+      </div>
 
-        {activeTab === 'overview' && (
-          <OverviewTab
-            currentCycle={currentCycle}
-            currentBreakdown={currentBreakdown}
-            config={currentEffectiveConfig}
-            payslips={data.payslips}
-            todayDay={todayDay}
-            todayHoliday={data.holidays[todayKey]}
-            onSaveAttendanceDay={handleSaveAttendanceDay}
-            onSaveConfig={handleSaveConfig}
-            onOpenBreakdown={openBreakdown}
-            onGoToCalendar={() => setActiveTab('calendar')}
-            onGoToConfig={() => setActiveTab('config')}
-          />
-        )}
-
-        {activeTab === 'calendar' && (
-          <CalendarTab
-            config={data.config}
-            revisions={data.revisions}
-            payslips={data.payslips}
-            attendance={data.attendance}
-            holidays={data.holidays}
-            targetMonthOrder={calendarTargetMonth}
-            onConsumeTargetMonth={() => setCalendarTargetMonth(null)}
-            onSaveAttendanceDay={handleSaveAttendanceDay}
-            onSaveMonthPayslip={handleSavePayslip}
-            onYearViewed={(year) => void ensureHolidaysForYear(year, false)}
-          />
-        )}
-
-        {activeTab === 'config' && (
-          <ConfigTab
-            config={data.config}
-            revisions={data.revisions}
-            holidayCount={Object.keys(data.holidays).length}
-            holidaySyncStatus={holidaySyncStatus}
-            onSaveConfig={handleSaveConfig}
-            onScheduleSalaryChange={handleScheduleSalaryChange}
-            onDeleteSalaryRevision={handleDeleteSalaryRevision}
-            onRefreshHolidays={() =>
-              void ensureHolidaysForYear(new Date().getFullYear(), true)
-            }
-            onClearLocalRecords={handleClearLocalRecords}
-          />
-        )}
-
-        {activeTab === 'cloud' && (
-          <CloudTab
-            isOnline={isOnline}
-            user={user}
-            localAccount={localAccount}
-            syncing={syncing}
-            syncMeta={data.syncMeta}
-            statusMessage={cloudStatus}
-            payslipsCount={data.payslips.length}
-            attendanceCount={Object.keys(data.attendance).length}
-            revisionsCount={data.revisions.length}
-            onSignInGoogle={() => {
-              void handleSignInGoogle().catch((err) => {
-                setCloudStatus(
-                  err instanceof Error
-                    ? err.message
-                    : 'Google Sign-In cancelled or failed'
-                );
-              });
-            }}
-            onSignInApple={() => {
-              void handleSignInApple().catch((err) => {
-                setCloudStatus(
-                  err instanceof Error
-                    ? err.message
-                    : 'Apple Sign-In cancelled or failed'
-                );
-              });
-            }}
-            onSignInPassword={handleSignInPassword}
-            onRegisterPassword={handleRegisterPassword}
-            onSignOut={() => void handleSignOut()}
-            onSyncNow={() => {
-              if (user) void runCloudPush(user.uid, true);
-            }}
-            onRestoreFromCloud={() => void handleRestoreFromCloud()}
-            onExportJson={handleExportJson}
-            onImportJson={(file) => void handleImportJson(file)}
-          />
-        )}
-      </main>
-
-      {/* Mobile Bottom 4-Tab Bar */}
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
-      >
-        <div className="grid grid-cols-4 h-15">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                  active
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[11px] font-medium tracking-tight">
-                  {tab.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* Detailed Breakdown Drawer / Modal */}
-      <BreakdownDrawer
-        open={breakdownOpen}
-        initialView={breakdownView}
-        onClose={() => setBreakdownOpen(false)}
-        currentCycle={currentCycle}
-        currentBreakdown={currentBreakdown}
-        currentConfig={currentEffectiveConfig}
-        payslips={data.payslips}
-        onSaveManualPayslip={handleSavePayslip}
-        onDeletePayslip={handleDeletePayslip}
-        onOpenMonthInCalendar={handleOpenMonthInCalendar}
+      {/* Printable Clean Payslip PDF Receipt (isolated outside .no-print) */}
+      <PrintablePayslip
+        slip={printSlip}
+        lang={lang}
+        onClose={() => setPrintSlip(null)}
       />
-
-      {/* Quiet Toast Feedback */}
-      {toast && (
-        <div
-          role="status"
-          className="pointer-events-none fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-lg whitespace-nowrap"
-        >
-          {toast}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 

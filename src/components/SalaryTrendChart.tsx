@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import type { Payslip } from '../types/payroll';
+import { EyeOff } from 'lucide-react';
+import type { AppLanguage, Payslip } from '../types/payroll';
 import { formatCompactCurrency, formatCurrency } from '../lib/payroll';
+import { localizeMonthTitleFromOrder, t } from '../lib/i18n';
 
 interface LiveTrendPoint {
   monthOrder: number;
@@ -12,6 +14,8 @@ interface SalaryTrendChartProps {
   payslips: Payslip[];
   currencySymbol: string;
   liveCurrentPoint?: LiveTrendPoint | null;
+  lang: AppLanguage;
+  privacyHidden: boolean;
 }
 
 interface ChartDatum {
@@ -25,6 +29,8 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
   payslips,
   currencySymbol,
   liveCurrentPoint,
+  lang,
+  privacyHidden,
 }) => {
   const ordered = useMemo<ChartDatum[]>(() => {
     const saved: ChartDatum[] = payslips.map((p) => ({
@@ -52,14 +58,30 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
+  if (privacyHidden) {
+    return (
+      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-7 text-center space-y-2">
+        <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
+          <EyeOff className="w-4 h-4" />
+        </div>
+        <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+          {t(lang, 'trendPrivacyTitle')}
+        </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {t(lang, 'trendPrivacyHint')}
+        </p>
+      </div>
+    );
+  }
+
   if (ordered.length === 0) {
     return (
       <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-6 text-center">
         <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-          No monthly pay data yet
+          {t(lang, 'noTrendDataTitle')}
         </p>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Configure your salary or save a month from Calendar to plot your Net Pay trend over time.
+          {t(lang, 'noTrendDataHint')}
         </p>
       </div>
     );
@@ -120,9 +142,9 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
       ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(height - padBottom).toFixed(1)} L ${points[0].x.toFixed(1)} ${(height - padBottom).toFixed(1)} Z`
       : '';
 
-  const yTicks = [0, 0.5, 1].map((t) => {
-    const val = minVal + t * range;
-    const y = padTop + (1 - t) * plotHeight;
+  const yTicks = [0, 0.5, 1].map((tm) => {
+    const val = minVal + tm * range;
+    const y = padTop + (1 - tm) * plotHeight;
     return { val, y };
   });
 
@@ -131,20 +153,30 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
       ? points[activeIndex]
       : points[points.length - 1];
 
+  const selectedMonthLabel = localizeMonthTitleFromOrder(
+    selectedPoint.item.monthOrder,
+    selectedPoint.item.monthTitle,
+    lang
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-baseline justify-between gap-4">
         <div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {selectedPoint.item.monthTitle} ·{' '}
-            {selectedPoint.item.isLiveEstimate ? 'Live Estimate' : 'Net Pay'}
+            {selectedMonthLabel} ·{' '}
+            {selectedPoint.item.isLiveEstimate
+              ? t(lang, 'liveEstimate')
+              : t(lang, 'netPay')}
           </p>
           <p className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
             {formatCurrency(selectedPoint.item.netPayable, currencySymbol)}
           </p>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-          {ordered.length} {ordered.length === 1 ? 'month' : 'months'}
+          {lang === 'bn'
+            ? `${ordered.length} মাস`
+            : `${ordered.length} ${ordered.length === 1 ? 'month' : 'months'}`}
         </p>
       </div>
 
