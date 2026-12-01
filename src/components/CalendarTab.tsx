@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
   Save,
+  Check,
+  Copy,
   Minus,
   Plus,
   Calendar as CalendarIcon,
@@ -13,13 +15,13 @@ import type {
   AttendanceStatus,
   GovtHoliday,
   PayrollConfig,
+  Payslip,
   SalaryRevision,
 } from '../types/payroll';
 import {
   buildPayslipFromBreakdown,
   calculateCycleFromCalendar,
   currentCycleForToday,
-  defaultStatusForDate,
   formatCurrency,
   formatRangeShort,
   formatShortDisplayDate,
@@ -28,13 +30,22 @@ import {
   shiftMonth,
   todayDateKey,
 } from '../lib/payroll';
-import type { Payslip } from '../types/payroll';
+import {
+  getCycleForDateKey,
+  getEffectiveAttendanceDay,
+  getMonthSaveState,
+  shiftDateKey,
+} from '../lib/uxHelpers';
+import { BufferedNumberInput } from './BufferedNumberInput';
 
 interface CalendarTabProps {
   config: PayrollConfig;
   revisions: SalaryRevision[];
+  payslips: Payslip[];
   attendance: Record<string, AttendanceDay>;
   holidays: Record<string, GovtHoliday>;
+  targetMonthOrder?: number | null;
+  onConsumeTargetMonth?: () => void;
   onSaveAttendanceDay: (day: AttendanceDay) => void;
   onSaveMonthPayslip: (slip: Payslip) => void;
   onYearViewed: (year: number) => void;
@@ -58,8 +69,11 @@ const STATUS_OPTIONS: {
 export const CalendarTab: React.FC<CalendarTabProps> = ({
   config,
   revisions,
+  payslips,
   attendance,
   holidays,
+  targetMonthOrder,
+  onConsumeTargetMonth,
   onSaveAttendanceDay,
   onSaveMonthPayslip,
   onYearViewed,
@@ -74,6 +88,29 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
   const [viewMonth, setViewMonth] = useState(defaultPeriod.month1Based);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(todayKey);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+
+  // Allow jumping straight to a specific month from BreakdownDrawer saved slips
+  useEffect(() => {
+    if (!targetMonthOrder) return;
+    const year = Math.floor(targetMonthOrder / 100);
+    const month1Based = targetMonthOrder % 100;
+    if (year >= 2000 && year <= 2100 && month1Based >= 1 && month1Based <= 12) {
+      setViewYear(year);
+      setViewMonth(month1Based);
+      onYearViewed(year);
+    }
+    onConsumeTargetMonth?.();
+  }, [targetMonthOrder, onYearViewed, onConsumeTargetMonth]);
+
+  // Escape closes mobile day editor sheet cleanly
+  useEffect(() => {
+    if (!mobileSheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSheetOpen]);
 
   const cycle = useMemo(
     () => generateCycle(viewYear, viewMonth, config.cycleStartDay),
@@ -90,6 +127,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
         holidays
       ),
     [cycle, config, revisions, attendance, holidays]
+  );
+
+  const saveState = useMemo(
+    () => getMonthSaveState(cycle.monthOrder, breakdown, payslips),
+    [cycle.monthOrder, breakdown, payslips]
   );
 
   const isViewingCurrentCycle =
@@ -127,25 +169,25 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
         ? todayKey
         : cycle.dates[0];
 
-  const getEffectiveDay = (dateKey: string): AttendanceDay => {
-    const saved = attendance[dateKey];
-    if (saved) return saved;
-    return {
-      dateKey,
-      status: defaultStatusForDate(
-        dateKey,
-        effectiveConfig.weeklyOffDay,
-        holidays,
-        effectiveConfig.autoSyncBdHolidays
-      ),
-      otHours: 0,
-      note: '',
-      updatedAt: 0,
-    };
-  };
+  const getEffectiveDay = (dateKey: string): AttendanceDay =>
+    getEffectiveAttendanceDay(dateKey, effectiveConfig, attendance, holidays);
 
   const selectedDay = getEffectiveDay(activeDateKey);
   const selectedHoliday = holidays[activeDateKey];
+
+  const prevDateKey = shiftDateKey(activeDateKey, -1);
+  const prevDay = getEffectiveDay(prevDateKey);
+
+  const stepSelectedDay = (deltaDays: -1 | 1) => {
+    const nextKey = shiftDateKey(activeDateKey, deltaDays);
+    const targetCycle = getCycleForDateKey(nextKey, config.cycleStartDay);
+    if (targetCycle.year !== viewYear || targetCycle.month1Based !== viewMonth) {
+      setViewYear(targetCycle.year);
+      setViewMonth(targetCycle.month1Based);
+      onYearViewed(targetCycle.year);
+    }
+    setSelectedDateKey(nextKey);
+  };
 
   const updateSelectedDay = (patch: Partial<AttendanceDay>) => {
     const next: AttendanceDay = {
@@ -168,27 +210,47 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
   const renderDayEditorContent = () => (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {formatShortDisplayDate(activeDateKey)}
-          </p>
-          {selectedHoliday ? (
-            <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-400">
-              {selectedHoliday.name} · {selectedHoliday.type}
-            </p>
-          ) : (
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {activeDateKey === todayKey ? 'Today' : 'Tap status or log overtime'}
-            </p>
-          )}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => stepSelectedDay(-1)}
+              aria-label="Previous day"
+              className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0 flex-1 px-1">
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {formatShortDisplayDate(activeDateKey)}
+              </p>
+              {selectedHoliday ? (
+                <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-400 truncate">
+                  {selectedHoliday.name} · {selectedHoliday.type}
+                </p>
+              ) : (
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {activeDateKey === todayKey ? 'Today' : 'Tap status or log overtime'}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => stepSelectedDay(1)}
+              aria-label="Next day"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
         {mobileSheetOpen && (
           <button
             type="button"
             onClick={() => setMobileSheetOpen(false)}
             aria-label="Close day editor"
-            className="lg:hidden min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="lg:hidden min-h-[40px] min-w-[40px] -mr-1 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -207,6 +269,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={active}
                 onClick={() => updateSelectedDay({ status: opt.value })}
                 className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap border ${
                   active
@@ -225,7 +288,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
       {/* Overtime Hours */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             Overtime Hours
           </p>
@@ -248,18 +311,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             <Minus className="w-4 h-4" />
           </button>
 
-          <input
-            type="number"
-            inputMode="decimal"
-            step="0.5"
-            min="0"
-            max="24"
+          <BufferedNumberInput
+            ariaLabel="Overtime hours"
             value={selectedDay.otHours}
-            onChange={(e) =>
-              updateSelectedDay({ otHours: Number(e.target.value) || 0 })
-            }
-            aria-label="Overtime hours"
-            className="flex-1 min-w-0 h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100"
+            min={0}
+            max={24}
+            onChange={(val) => updateSelectedDay({ otHours: val })}
+            inputClassName="flex-1 min-w-0 h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
           />
 
           <button
@@ -282,7 +340,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               key={hrs}
               type="button"
               onClick={() => updateSelectedDay({ otHours: hrs })}
-              className={`min-h-[38px] rounded-lg font-mono tabular-nums text-xs font-medium transition-colors ${
+              className={`min-h-[40px] rounded-lg font-mono tabular-nums text-xs font-medium transition-colors ${
                 selectedDay.otHours === hrs
                   ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
@@ -292,6 +350,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </button>
           ))}
         </div>
+
+        {prevDay.otHours > 0 && prevDay.otHours !== selectedDay.otHours && (
+          <button
+            type="button"
+            onClick={() => updateSelectedDay({ otHours: prevDay.otHours })}
+            className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>Copy previous day&apos;s OT (+{prevDay.otHours}h)</span>
+          </button>
+        )}
       </div>
 
       {/* Note */}
@@ -305,7 +374,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           placeholder="Shift note, festival, or reminder"
           value={selectedDay.note}
           onChange={(e) => updateSelectedDay({ note: e.target.value })}
-          className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+          className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
         />
       </label>
     </div>
@@ -486,21 +555,55 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               <span aria-hidden="true">·</span>
               <span>OT {breakdown.otHours}h</span>
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Estimated Net:{' '}
-              <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                {formatCurrency(breakdown.netPayable, effectiveConfig.currencySymbol)}
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                Estimated Net:{' '}
+                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                  {formatCurrency(breakdown.netPayable, effectiveConfig.currencySymbol)}
+                </span>
+              </p>
+              <span aria-hidden="true" className="text-xs text-slate-300 dark:text-slate-700">
+                ·
               </span>
-            </p>
+              <span
+                className={`text-xs font-medium ${
+                  saveState === 'saved'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : saveState === 'outdated'
+                      ? 'text-slate-700 dark:text-slate-200'
+                      : 'text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                {saveState === 'saved'
+                  ? 'Saved · Up to date'
+                  : saveState === 'outdated'
+                    ? 'Updated since last save'
+                    : 'Not saved yet'}
+              </span>
+            </div>
           </div>
 
           <button
             type="button"
             onClick={handleSaveMonth}
-            className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+            className={`min-h-[48px] px-5 py-2.5 rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 ${
+              saveState === 'saved'
+                ? 'border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/70'
+                : 'bg-emerald-600 text-white hover:bg-emerald-700'
+            }`}
           >
-            <Save className="w-4 h-4 shrink-0" />
-            <span>Save Month to Overview</span>
+            {saveState === 'saved' ? (
+              <Check className="w-4 h-4 shrink-0" />
+            ) : (
+              <Save className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {saveState === 'saved'
+                ? 'Saved to Overview'
+                : saveState === 'outdated'
+                  ? 'Update Saved Month'
+                  : 'Save Month to Overview'}
+            </span>
           </button>
         </div>
       </div>

@@ -20,7 +20,9 @@ import {
   calculateCycleFromCalendar,
   currentCycleForToday,
   generateCycle,
+  todayDateKey,
 } from './lib/payroll';
+import { getEffectiveAttendanceDay } from './lib/uxHelpers';
 import {
   getOfflineBangladeshHolidays,
   refreshBangladeshHolidaysOnline,
@@ -47,6 +49,7 @@ import {
   pullDataFromFirestore,
   pushDataToFirestore,
   registerWithCredentials,
+  resetPassword,
   signInWithApple,
   signInWithCredentials,
   signInWithGoogle,
@@ -67,7 +70,7 @@ import { OverviewTab } from './components/OverviewTab';
 import { CalendarTab } from './components/CalendarTab';
 import { ConfigTab } from './components/ConfigTab';
 import { CloudTab } from './components/CloudTab';
-import { BreakdownDrawer } from './components/BreakdownDrawer';
+import { BreakdownDrawer, type DrawerView } from './components/BreakdownDrawer';
 
 const THEME_STORAGE_KEY = 'paytrack_theme_v1';
 
@@ -84,14 +87,22 @@ const TABS: {
 
 export function App() {
   const isOnline = useOnlineStatus();
+  const forceLocalDevMode =
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('local') === '1';
+  const useFirebaseAuth = isFirebaseConfigured && !forceLocalDevMode;
+
   const [activeTab, setActiveTab] = useState<AppTab>('overview');
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [breakdownView, setBreakdownView] = useState<DrawerView>('breakdown');
+  const [calendarTargetMonth, setCalendarTargetMonth] = useState<number | null>(null);
 
   // Auth state — mandatory login gate
-  const [authReady, setAuthReady] = useState<boolean>(() => !isFirebaseConfigured);
+  const [authReady, setAuthReady] = useState<boolean>(() => !useFirebaseAuth);
   const [user, setUser] = useState<User | null>(null);
   const [localAccount, setLocalAccount] = useState<LocalAccount | null>(() =>
-    isFirebaseConfigured ? null : getSavedLocalSession()
+    useFirebaseAuth ? null : getSavedLocalSession()
   );
 
   const activeAccountId = user?.uid ?? localAccount?.id ?? null;
@@ -165,7 +176,7 @@ export function App() {
 
   // Subscribe to Firebase Auth when configured
   useEffect(() => {
-    if (!isFirebaseConfigured) {
+    if (!useFirebaseAuth) {
       setAuthReady(true);
       return;
     }
@@ -173,7 +184,7 @@ export function App() {
       setUser(authUser);
       setAuthReady(true);
     });
-  }, []);
+  }, [useFirebaseAuth]);
 
   // Load isolated per-account storage whenever activeAccountId changes
   useEffect(() => {
@@ -388,9 +399,31 @@ export function App() {
     [currentCycle, data.config, data.revisions, data.attendance, data.holidays]
   );
 
+  const todayKey = todayDateKey();
+  const todayDay = useMemo(
+    () =>
+      getEffectiveAttendanceDay(
+        todayKey,
+        currentEffectiveConfig,
+        data.attendance,
+        data.holidays
+      ),
+    [todayKey, currentEffectiveConfig, data.attendance, data.holidays]
+  );
+
+  const openBreakdown = useCallback((view: DrawerView = 'breakdown') => {
+    setBreakdownView(view);
+    setBreakdownOpen(true);
+  }, []);
+
+  const handleOpenMonthInCalendar = useCallback((monthOrder: number) => {
+    setCalendarTargetMonth(monthOrder);
+    setActiveTab('calendar');
+  }, []);
+
   // Handlers
   const handleSaveConfig = useCallback(
-    (updated: PayrollConfig) => {
+    (updated: PayrollConfig, options?: { silent?: boolean }) => {
       const scopeId = activeAccountIdRef.current;
       if (!scopeId) return;
       updateData((prev) => {
@@ -399,7 +432,9 @@ export function App() {
         void persistSyncMetaToIDB(scopeId, syncMeta);
         return { ...prev, config: updated, syncMeta };
       });
-      showToast('Settings saved offline');
+      if (!options?.silent) {
+        showToast('Settings saved offline');
+      }
     },
     [showToast, updateData]
   );
@@ -540,7 +575,7 @@ export function App() {
 
   const handleSignInPassword = useCallback(
     async (identifier: string, password: string) => {
-      if (isFirebaseConfigured) {
+      if (useFirebaseAuth) {
         const signedInUser = await signInWithCredentials(identifier, password);
         clearLocalSession();
         setLocalAccount(null);
@@ -555,12 +590,12 @@ export function App() {
         showToast(`Welcome back, ${acc.displayName}`);
       }
     },
-    [showToast]
+    [showToast, useFirebaseAuth]
   );
 
   const handleRegisterPassword = useCallback(
     async (identifier: string, password: string) => {
-      if (isFirebaseConfigured) {
+      if (useFirebaseAuth) {
         const createdUser = await registerWithCredentials(identifier, password);
         clearLocalSession();
         setLocalAccount(null);
@@ -574,6 +609,15 @@ export function App() {
         setCloudStatus(`Account created for ${acc.displayName}`);
         showToast(`Account created for ${acc.displayName}`);
       }
+    },
+    [showToast, useFirebaseAuth]
+  );
+
+  const handleResetPassword = useCallback(
+    async (identifier: string) => {
+      const sentTo = await resetPassword(identifier);
+      showToast(`Reset link sent to ${sentTo}`);
+      return sentTo;
     },
     [showToast]
   );
@@ -729,6 +773,7 @@ export function App() {
         onSignInApple={handleSignInApple}
         onSignInPassword={handleSignInPassword}
         onRegisterPassword={handleRegisterPassword}
+        onResetPassword={handleResetPassword}
       />
     );
   }
@@ -801,7 +846,11 @@ export function App() {
             currentBreakdown={currentBreakdown}
             config={currentEffectiveConfig}
             payslips={data.payslips}
-            onOpenBreakdown={() => setBreakdownOpen(true)}
+            todayDay={todayDay}
+            todayHoliday={data.holidays[todayKey]}
+            onSaveAttendanceDay={handleSaveAttendanceDay}
+            onSaveConfig={handleSaveConfig}
+            onOpenBreakdown={openBreakdown}
             onGoToCalendar={() => setActiveTab('calendar')}
             onGoToConfig={() => setActiveTab('config')}
           />
@@ -811,8 +860,11 @@ export function App() {
           <CalendarTab
             config={data.config}
             revisions={data.revisions}
+            payslips={data.payslips}
             attendance={data.attendance}
             holidays={data.holidays}
+            targetMonthOrder={calendarTargetMonth}
+            onConsumeTargetMonth={() => setCalendarTargetMonth(null)}
             onSaveAttendanceDay={handleSaveAttendanceDay}
             onSaveMonthPayslip={handleSavePayslip}
             onYearViewed={(year) => void ensureHolidaysForYear(year, false)}
@@ -880,7 +932,7 @@ export function App() {
       {/* Mobile Bottom 4-Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
       >
         <div className="grid grid-cols-4 h-15">
           {TABS.map((tab) => {
@@ -910,6 +962,7 @@ export function App() {
       {/* Detailed Breakdown Drawer / Modal */}
       <BreakdownDrawer
         open={breakdownOpen}
+        initialView={breakdownView}
         onClose={() => setBreakdownOpen(false)}
         currentCycle={currentCycle}
         currentBreakdown={currentBreakdown}
@@ -917,13 +970,14 @@ export function App() {
         payslips={data.payslips}
         onSaveManualPayslip={handleSavePayslip}
         onDeletePayslip={handleDeletePayslip}
+        onOpenMonthInCalendar={handleOpenMonthInCalendar}
       />
 
       {/* Quiet Toast Feedback */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-lg whitespace-nowrap"
+          className="pointer-events-none fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-lg whitespace-nowrap"
         >
           {toast}
         </div>

@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   TrendingUp,
   Trash2,
   RefreshCw,
-  Check,
   X,
 } from 'lucide-react';
 import type {
@@ -24,13 +23,14 @@ import {
   round2,
   shiftMonth,
 } from '../lib/payroll';
+import { BufferedNumberInput } from './BufferedNumberInput';
 
 interface ConfigTabProps {
   config: PayrollConfig;
   revisions: SalaryRevision[];
   holidayCount: number;
   holidaySyncStatus: string;
-  onSaveConfig: (updated: PayrollConfig) => void;
+  onSaveConfig: (updated: PayrollConfig, options?: { silent?: boolean }) => void;
   onScheduleSalaryChange: (revision: SalaryRevision) => void;
   onDeleteSalaryRevision: (effectiveMonthOrder: number) => void;
   onRefreshHolidays: () => void;
@@ -38,6 +38,20 @@ interface ConfigTabProps {
 }
 
 const CURRENCIES = ['৳', '$', '€', '£', '₹', 'AED', 'SAR'];
+
+function sanitizeConfigForSave(
+  draft: PayrollConfig,
+  useAutoOt: boolean
+): PayrollConfig {
+  return {
+    ...draft,
+    companyName: draft.companyName.trim(),
+    cycleStartDay: Math.max(1, Math.min(28, Math.round(draft.cycleStartDay || 1))),
+    otDivisor: useAutoOt ? Math.max(1, draft.otDivisor || 104) : 0,
+    taxPercent: Math.max(0, Math.min(60, draft.taxPercent || 0)),
+    updatedAt: Date.now(),
+  };
+}
 
 export const ConfigTab: React.FC<ConfigTabProps> = ({
   config,
@@ -52,9 +66,17 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
 }) => {
   const [form, setForm] = useState<PayrollConfig>(config);
   const [useAutoOt, setUseAutoOt] = useState(config.otDivisor > 0);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [showMore, setShowMore] = useState(false);
   const [showRaiseModal, setShowRaiseModal] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+
+  // Auto-save debounce & unmount flush refs
+  const onSaveConfigRef = useRef(onSaveConfig);
+  onSaveConfigRef.current = onSaveConfig;
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<{ draft: PayrollConfig; autoOt: boolean } | null>(null);
+  const lastCommittedUpdatedAtRef = useRef<number>(config.updatedAt);
 
   // Raise modal state
   const currentCycle = currentCycleForToday(form.cycleStartDay);
@@ -63,16 +85,79 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   const [raiseCustomMonth, setRaiseCustomMonth] = useState(
     `${nextCycle.year}-${String(nextCycle.month1Based).padStart(2, '0')}`
   );
-  const [raiseBasic, setRaiseBasic] = useState(String(config.basicSalary));
-  const [raiseHouseRent, setRaiseHouseRent] = useState(String(config.houseRent));
-  const [raiseMedical, setRaiseMedical] = useState(String(config.medicalAllowance));
-  const [raiseOther, setRaiseOther] = useState(String(config.otherFixedAllowance));
+  const [raiseBasic, setRaiseBasic] = useState(config.basicSalary);
+  const [raiseHouseRent, setRaiseHouseRent] = useState(config.houseRent);
+  const [raiseMedical, setRaiseMedical] = useState(config.medicalAllowance);
+  const [raiseOther, setRaiseOther] = useState(config.otherFixedAllowance);
   const [raiseNote, setRaiseNote] = useState('Annual increment');
 
+  // Sync external config updates (e.g. cloud restore / JSON import) without clobbering active typing
   useEffect(() => {
-    setForm(config);
-    setUseAutoOt(config.otDivisor > 0);
+    if (
+      config.updatedAt !== lastCommittedUpdatedAtRef.current &&
+      !pendingDraftRef.current
+    ) {
+      setForm(config);
+      setUseAutoOt(config.otDivisor > 0);
+      lastCommittedUpdatedAtRef.current = config.updatedAt;
+    }
   }, [config]);
+
+  const flushAutoSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingDraftRef.current;
+    if (!pending) return;
+    pendingDraftRef.current = null;
+
+    const sanitized = sanitizeConfigForSave(pending.draft, pending.autoOt);
+    lastCommittedUpdatedAtRef.current = sanitized.updatedAt;
+    onSaveConfigRef.current(sanitized, { silent: true });
+    setSaveState('saved');
+  }, []);
+
+  // Flush any pending auto-save synchronously when leaving Config tab or unmounting
+  useEffect(() => {
+    return () => {
+      flushAutoSave();
+    };
+  }, [flushAutoSave]);
+
+  // Escape dismisses Raise and Clear Data modals
+  useEffect(() => {
+    if (!showRaiseModal && !showClearModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowRaiseModal(false);
+        setShowClearModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showRaiseModal, showClearModal]);
+
+  const updateForm = (
+    updater: (prev: PayrollConfig) => PayrollConfig,
+    nextAutoOtOverride?: boolean
+  ) => {
+    setForm((prev) => {
+      const next = updater(prev);
+      const effectiveAutoOt =
+        typeof nextAutoOtOverride === 'boolean' ? nextAutoOtOverride : useAutoOt;
+      if (typeof nextAutoOtOverride === 'boolean') {
+        setUseAutoOt(nextAutoOtOverride);
+      }
+      pendingDraftRef.current = { draft: next, autoOt: effectiveAutoOt };
+      setSaveState('saving');
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        flushAutoSave();
+      }, 450);
+      return next;
+    });
+  };
 
   const liveFixedGross = getFixedGross(form);
   const liveEffectiveOt = getEffectiveOtRate({
@@ -81,23 +166,11 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
     customOtRate: form.customOtRate,
   });
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSaveConfig({
-      ...form,
-      companyName: form.companyName.trim() || 'My Company',
-      cycleStartDay: Math.max(1, Math.min(28, Math.round(form.cycleStartDay || 1))),
-      otDivisor: useAutoOt ? Math.max(1, form.otDivisor || 104) : 0,
-      taxPercent: Math.max(0, Math.min(60, form.taxPercent || 0)),
-      updatedAt: Date.now(),
-    });
-  };
-
   const openRaiseModal = () => {
-    setRaiseBasic(String(form.basicSalary));
-    setRaiseHouseRent(String(form.houseRent));
-    setRaiseMedical(String(form.medicalAllowance));
-    setRaiseOther(String(form.otherFixedAllowance));
+    setRaiseBasic(form.basicSalary);
+    setRaiseHouseRent(form.houseRent);
+    setRaiseMedical(form.medicalAllowance);
+    setRaiseOther(form.otherFixedAllowance);
     setRaiseMode('next');
     setRaiseCustomMonth(
       `${nextCycle.year}-${String(nextCycle.month1Based).padStart(2, '0')}`
@@ -120,18 +193,14 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
     }
 
     const targetCycle = generateCycle(targetYear, targetMonth, form.cycleStartDay);
-    const basic = Math.max(0, Number(raiseBasic) || 0);
-    const houseRent = Math.max(0, Number(raiseHouseRent) || 0);
-    const medical = Math.max(0, Number(raiseMedical) || 0);
-    const other = Math.max(0, Number(raiseOther) || 0);
 
     onScheduleSalaryChange({
       effectiveMonthOrder: targetCycle.monthOrder,
       effectiveLabel: targetCycle.monthTitle,
-      basicSalary: round2(basic),
-      houseRent: round2(houseRent),
-      medicalAllowance: round2(medical),
-      otherFixedAllowance: round2(other),
+      basicSalary: round2(Math.max(0, raiseBasic)),
+      houseRent: round2(Math.max(0, raiseHouseRent)),
+      medicalAllowance: round2(Math.max(0, raiseMedical)),
+      otherFixedAllowance: round2(Math.max(0, raiseOther)),
       otDivisor: useAutoOt ? Math.max(1, form.otDivisor || 104) : 0,
       customOtRate: round2(form.customOtRate),
       transportRate: round2(form.transportRate),
@@ -143,7 +212,27 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
+    <div className="space-y-5">
+      {/* Quiet Auto-Save Status Line */}
+      <div className="flex items-center justify-between gap-4 px-1 text-xs text-slate-500 dark:text-slate-400">
+        <span>Salary &amp; cycle settings auto-save as you edit</span>
+        <span
+          role="status"
+          aria-live="polite"
+          className={`font-medium whitespace-nowrap ${
+            saveState === 'saving'
+              ? 'text-slate-600 dark:text-slate-300'
+              : 'text-emerald-700 dark:text-emerald-400'
+          }`}
+        >
+          {saveState === 'saving'
+            ? 'Saving...'
+            : saveState === 'saved'
+              ? 'All changes saved offline'
+              : 'Saved offline'}
+        </span>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* Card 1: Salary Structure & Scheduled Raises */}
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
@@ -160,13 +249,14 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             <TextInput
               label="Company"
               value={form.companyName}
-              onChange={(v) => setForm((f) => ({ ...f, companyName: v }))}
+              placeholder="Optional"
+              onChange={(v) => updateForm((f) => ({ ...f, companyName: v }))}
             />
             <TextInput
               label="Your Name"
               value={form.employeeName}
               placeholder="Optional"
-              onChange={(v) => setForm((f) => ({ ...f, employeeName: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, employeeName: v }))}
             />
           </div>
 
@@ -180,8 +270,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 <button
                   key={sym}
                   type="button"
-                  onClick={() => setForm((f) => ({ ...f, currencySymbol: sym }))}
-                  className={`min-h-[38px] px-3 rounded-xl font-mono text-xs font-semibold transition-colors border ${
+                  onClick={() => updateForm((f) => ({ ...f, currencySymbol: sym }))}
+                  className={`min-h-[40px] px-3 rounded-xl font-mono text-xs font-semibold transition-colors border ${
                     form.currencySymbol === sym
                       ? 'bg-emerald-600 text-white border-emerald-600'
                       : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -194,25 +284,25 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <NumberInput
+            <BufferedNumberInput
               label={`Basic (${form.currencySymbol})`}
               value={form.basicSalary}
-              onChange={(v) => setForm((f) => ({ ...f, basicSalary: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, basicSalary: v }))}
             />
-            <NumberInput
+            <BufferedNumberInput
               label={`House Rent (${form.currencySymbol})`}
               value={form.houseRent}
-              onChange={(v) => setForm((f) => ({ ...f, houseRent: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, houseRent: v }))}
             />
-            <NumberInput
+            <BufferedNumberInput
               label={`Medical (${form.currencySymbol})`}
               value={form.medicalAllowance}
-              onChange={(v) => setForm((f) => ({ ...f, medicalAllowance: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, medicalAllowance: v }))}
             />
-            <NumberInput
+            <BufferedNumberInput
               label={`Other (${form.currencySymbol})`}
               value={form.otherFixedAllowance}
-              onChange={(v) => setForm((f) => ({ ...f, otherFixedAllowance: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, otherFixedAllowance: v }))}
             />
           </div>
 
@@ -266,7 +356,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                           type="button"
                           onClick={() => onDeleteSalaryRevision(rev.effectiveMonthOrder)}
                           aria-label={`Remove salary change for ${rev.effectiveLabel}`}
-                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -283,7 +373,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Pay Cycle & Overtime
+              Pay Cycle &amp; Overtime
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Cut-off day, weekly off, overtime rate, and daily allowances.
@@ -298,7 +388,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => setForm((f) => ({ ...f, cycleStartDay: 1 }))}
+                onClick={() => updateForm((f) => ({ ...f, cycleStartDay: 1 }))}
                 className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                   form.cycleStartDay === 1
                     ? 'bg-emerald-600 text-white border-emerald-600'
@@ -309,7 +399,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setForm((f) => ({ ...f, cycleStartDay: 26 }))}
+                onClick={() => updateForm((f) => ({ ...f, cycleStartDay: 26 }))}
                 className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                   form.cycleStartDay === 26
                     ? 'bg-emerald-600 text-white border-emerald-600'
@@ -318,19 +408,14 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               >
                 26th–25th
               </button>
-              <input
-                type="number"
+              <BufferedNumberInput
+                ariaLabel="Custom cycle start day"
+                value={form.cycleStartDay}
                 min={1}
                 max={28}
-                value={form.cycleStartDay}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    cycleStartDay: Math.max(1, Math.min(28, Number(e.target.value) || 1)),
-                  }))
-                }
-                aria-label="Custom cycle start day"
-                className="h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-center font-mono text-sm text-slate-900 dark:text-slate-100"
+                integer
+                onChange={(v) => updateForm((f) => ({ ...f, cycleStartDay: v }))}
+                inputClassName="w-full h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-center font-mono tabular-nums text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               />
             </div>
           </div>
@@ -351,7 +436,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setForm((f) => ({ ...f, weeklyOffDay: key }))}
+                  onClick={() => updateForm((f) => ({ ...f, weeklyOffDay: key }))}
                   className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                     form.weeklyOffDay === key
                       ? 'bg-emerald-600 text-white border-emerald-600'
@@ -378,13 +463,15 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setUseAutoOt(true);
-                  setForm((f) => ({
-                    ...f,
-                    otDivisor: f.otDivisor > 0 ? f.otDivisor : 104,
-                  }));
-                }}
+                onClick={() =>
+                  updateForm(
+                    (f) => ({
+                      ...f,
+                      otDivisor: f.otDivisor > 0 ? f.otDivisor : 104,
+                    }),
+                    true
+                  )
+                }
                 className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                   useAutoOt
                     ? 'bg-emerald-600 text-white border-emerald-600'
@@ -395,10 +482,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setUseAutoOt(false);
-                  setForm((f) => ({ ...f, otDivisor: 0 }));
-                }}
+                onClick={() => updateForm((f) => ({ ...f, otDivisor: 0 }), false)}
                 className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                   !useAutoOt
                     ? 'bg-emerald-600 text-white border-emerald-600'
@@ -410,18 +494,20 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             </div>
 
             {useAutoOt ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-end gap-2">
                 <div className="flex-1">
-                  <NumberInput
+                  <BufferedNumberInput
                     label="Divisor"
                     value={form.otDivisor || 104}
-                    onChange={(v) => setForm((f) => ({ ...f, otDivisor: v }))}
+                    min={1}
+                    integer
+                    onChange={(v) => updateForm((f) => ({ ...f, otDivisor: v }), true)}
                   />
                 </div>
                 <button
                   type="button"
-                  onClick={() => setForm((f) => ({ ...f, otDivisor: 104 }))}
-                  className={`mt-5 min-h-[42px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
+                  onClick={() => updateForm((f) => ({ ...f, otDivisor: 104 }), true)}
+                  className={`min-h-[44px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
                     form.otDivisor === 104
                       ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -431,8 +517,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setForm((f) => ({ ...f, otDivisor: 208 }))}
-                  className={`mt-5 min-h-[42px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
+                  onClick={() => updateForm((f) => ({ ...f, otDivisor: 208 }), true)}
+                  className={`min-h-[44px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
                     form.otDivisor === 208
                       ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -442,25 +528,25 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 </button>
               </div>
             ) : (
-              <NumberInput
+              <BufferedNumberInput
                 label={`Hourly OT Rate (${form.currencySymbol}/hr)`}
                 value={form.customOtRate}
-                onChange={(v) => setForm((f) => ({ ...f, customOtRate: v }))}
+                onChange={(v) => updateForm((f) => ({ ...f, customOtRate: v }), false)}
               />
             )}
           </div>
 
           {/* Transport & Food */}
           <div className="grid grid-cols-2 gap-3 pt-1">
-            <NumberInput
+            <BufferedNumberInput
               label={`Transport (${form.currencySymbol}/${form.transportMode === 'MONTHLY' ? 'mo' : 'day'})`}
               value={form.transportRate}
-              onChange={(v) => setForm((f) => ({ ...f, transportRate: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, transportRate: v }))}
             />
-            <NumberInput
+            <BufferedNumberInput
               label={`Food (${form.currencySymbol}/${form.foodMode === 'MONTHLY' ? 'mo' : 'day'})`}
               value={form.foodRate}
-              onChange={(v) => setForm((f) => ({ ...f, foodRate: v }))}
+              onChange={(v) => updateForm((f) => ({ ...f, foodRate: v }))}
             />
           </div>
         </section>
@@ -470,6 +556,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
       <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
         <button
           type="button"
+          aria-expanded={showMore}
           onClick={() => setShowMore((prev) => !prev)}
           className="w-full min-h-[60px] px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
         >
@@ -478,7 +565,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               More Settings
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Optional deductions, quick templates, allowances & Bangladesh holidays
+              Optional deductions, quick templates, allowances &amp; Bangladesh holidays
             </p>
           </div>
           {showMore ? (
@@ -502,8 +589,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                     type="button"
                     onClick={() => {
                       const next = tpl.apply(form);
-                      setForm(next);
-                      setUseAutoOt(next.otDivisor > 0);
+                      updateForm(() => next, next.otDivisor > 0);
                     }}
                     className="p-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                   >
@@ -524,17 +610,18 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 label="Staff ID"
                 value={form.employeeId}
                 placeholder="Optional"
-                onChange={(v) => setForm((f) => ({ ...f, employeeId: v }))}
+                onChange={(v) => updateForm((f) => ({ ...f, employeeId: v }))}
               />
               <TextInput
                 label="Role / Title"
                 value={form.designation}
-                onChange={(v) => setForm((f) => ({ ...f, designation: v }))}
+                placeholder="Optional"
+                onChange={(v) => updateForm((f) => ({ ...f, designation: v }))}
               />
-              <NumberInput
+              <BufferedNumberInput
                 label={`Attendance Bonus (${form.currencySymbol})`}
                 value={form.attendanceBonus}
-                onChange={(v) => setForm((f) => ({ ...f, attendanceBonus: v }))}
+                onChange={(v) => updateForm((f) => ({ ...f, attendanceBonus: v }))}
               />
             </div>
 
@@ -542,7 +629,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setForm((f) => ({
+                  updateForm((f) => ({
                     ...f,
                     transportMode: f.transportMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
                   }))
@@ -554,7 +641,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setForm((f) => ({
+                  updateForm((f) => ({
                     ...f,
                     foodMode: f.foodMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
                   }))
@@ -582,8 +669,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                   <button
                     key={key}
                     type="button"
-                    onClick={() => setForm((f) => ({ ...f, absentRule: key }))}
-                    className={`min-h-[42px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                    onClick={() => updateForm((f) => ({ ...f, absentRule: key }))}
+                    className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                       form.absentRule === key
                         ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
                         : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -594,15 +681,16 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 ))}
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <NumberInput
+                <BufferedNumberInput
                   label="Tax / PF (%)"
                   value={form.taxPercent}
-                  onChange={(v) => setForm((f) => ({ ...f, taxPercent: v }))}
+                  max={60}
+                  onChange={(v) => updateForm((f) => ({ ...f, taxPercent: v }))}
                 />
-                <NumberInput
+                <BufferedNumberInput
                   label={`Fixed Deduction (${form.currencySymbol})`}
                   value={form.fixedDeduction}
-                  onChange={(v) => setForm((f) => ({ ...f, fixedDeduction: v }))}
+                  onChange={(v) => updateForm((f) => ({ ...f, fixedDeduction: v }))}
                 />
               </div>
             </div>
@@ -621,9 +709,10 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 <button
                   type="button"
                   role="switch"
+                  aria-label="Auto-include Bangladesh Public Holidays"
                   aria-checked={form.autoSyncBdHolidays}
                   onClick={() =>
-                    setForm((f) => ({ ...f, autoSyncBdHolidays: !f.autoSyncBdHolidays }))
+                    updateForm((f) => ({ ...f, autoSyncBdHolidays: !f.autoSyncBdHolidays }))
                   }
                   className={`relative inline-flex h-7 w-12 shrink-0 rounded-full transition-colors ${
                     form.autoSyncBdHolidays
@@ -641,7 +730,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               <button
                 type="button"
                 onClick={onRefreshHolidays}
-                className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Refresh Online Holidays</span>
@@ -661,7 +750,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               <button
                 type="button"
                 onClick={() => setShowClearModal(true)}
-                className="min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 Clear Data
               </button>
@@ -669,15 +758,6 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
           </div>
         )}
       </section>
-
-      {/* Primary Save Button */}
-      <button
-        type="submit"
-        className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-2xl bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-emerald-700 active:scale-[0.98] transition-all"
-      >
-        <Check className="w-4 h-4 shrink-0" />
-        <span>Save Settings</span>
-      </button>
 
       {/* Schedule Salary Change Modal */}
       {showRaiseModal && (
@@ -697,13 +777,13 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                 type="button"
                 onClick={() => setShowRaiseModal(false)}
                 aria-label="Close modal"
-                className="min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-4">
+            <form onSubmit={handleScheduleRaiseSubmit} className="space-y-4">
               <div className="space-y-2">
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   Effective From
@@ -720,7 +800,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                       key={id}
                       type="button"
                       onClick={() => setRaiseMode(id)}
-                      className={`min-h-[42px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                      className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                         raiseMode === id
                           ? 'bg-emerald-600 text-white border-emerald-600'
                           : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -741,72 +821,38 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    New Basic ({form.currencySymbol})
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0"
-                    value={raiseBasic}
-                    onChange={(e) => setRaiseBasic(e.target.value)}
-                    className="mt-1 w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono text-sm text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    House Rent ({form.currencySymbol})
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0"
-                    value={raiseHouseRent}
-                    onChange={(e) => setRaiseHouseRent(e.target.value)}
-                    className="mt-1 w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono text-sm text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Medical ({form.currencySymbol})
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0"
-                    value={raiseMedical}
-                    onChange={(e) => setRaiseMedical(e.target.value)}
-                    className="mt-1 w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono text-sm text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Other ({form.currencySymbol})
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0"
-                    value={raiseOther}
-                    onChange={(e) => setRaiseOther(e.target.value)}
-                    className="mt-1 w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono text-sm text-slate-900 dark:text-slate-100"
-                  />
-                </label>
+                <BufferedNumberInput
+                  label={`New Basic (${form.currencySymbol})`}
+                  value={raiseBasic}
+                  onChange={setRaiseBasic}
+                />
+                <BufferedNumberInput
+                  label={`House Rent (${form.currencySymbol})`}
+                  value={raiseHouseRent}
+                  onChange={setRaiseHouseRent}
+                />
+                <BufferedNumberInput
+                  label={`Medical (${form.currencySymbol})`}
+                  value={raiseMedical}
+                  onChange={setRaiseMedical}
+                />
+                <BufferedNumberInput
+                  label={`Other (${form.currencySymbol})`}
+                  value={raiseOther}
+                  onChange={setRaiseOther}
+                />
               </div>
 
-              <label className="block">
-                <span className="text-xs text-slate-500 dark:text-slate-400">Note</span>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Note
+                </span>
                 <input
                   type="text"
                   value={raiseNote}
                   onChange={(e) => setRaiseNote(e.target.value)}
                   placeholder="Annual increment or promotion"
-                  className="mt-1 w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
+                  className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100"
                 />
               </label>
 
@@ -815,13 +861,12 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               </p>
 
               <button
-                type="button"
-                onClick={handleScheduleRaiseSubmit}
-                className="w-full min-h-[46px] rounded-2xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors"
+                type="submit"
+                className="w-full min-h-[48px] rounded-2xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors"
               >
                 Save Scheduled Change
               </button>
-            </div>
+            </form>
           </div>
         </div>
       )}
@@ -837,7 +882,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Clear local payslips & calendar?
+              Clear local payslips &amp; calendar?
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-400">
               This removes saved payslips and daily attendance logs from this device. Your salary configuration stays intact.
@@ -846,7 +891,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               <button
                 type="button"
                 onClick={() => setShowClearModal(false)}
-                className="min-h-[42px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -856,7 +901,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                   onClearLocalRecords();
                   setShowClearModal(false);
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-semibold"
+                className="min-h-[44px] px-4 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-semibold"
               >
                 Clear Records
               </button>
@@ -864,7 +909,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
           </div>
         </div>
       )}
-    </form>
+    </div>
   );
 };
 
@@ -884,27 +929,6 @@ const TextInput: React.FC<{
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
       className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
-    />
-  </label>
-);
-
-const NumberInput: React.FC<{
-  label: string;
-  value: number;
-  onChange: (val: number) => void;
-}> = ({ label, value, onChange }) => (
-  <label className="block space-y-1">
-    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-      {label}
-    </span>
-    <input
-      type="number"
-      inputMode="decimal"
-      step="any"
-      min="0"
-      value={Number.isFinite(value) ? value : 0}
-      onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
-      className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono tabular-nums text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
     />
   </label>
 );

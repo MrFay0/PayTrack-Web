@@ -6,6 +6,7 @@ import {
   GoogleAuthProvider,
   OAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as fbSignOut,
@@ -33,6 +34,7 @@ import type {
 } from '../types/payroll';
 import { getEffectiveOtRate } from './payroll';
 import { validateIdentifier, validatePassword } from './localAuth';
+import { validateResetEmail } from './uxHelpers';
 
 export enum OperationType {
   CREATE = 'create',
@@ -248,6 +250,8 @@ function mapFirebaseAuthError(
       ? String((err as { code?: string }).code)
       : '';
   switch (code) {
+    case 'auth/invalid-email':
+      return 'Enter a valid email address.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -349,6 +353,29 @@ export async function registerWithCredentials(
     }
     return cred.user;
   } catch (err) {
+    throw new Error(mapFirebaseAuthError(err, 'password'));
+  }
+}
+
+export async function resetPassword(identifier: string): Promise<string> {
+  if (!auth) {
+    throw new Error('Password reset requires Firebase Authentication to be connected.');
+  }
+  const check = validateResetEmail(identifier);
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+  try {
+    await sendPasswordResetEmail(auth, check.email);
+    return check.email;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code)
+        : '';
+    if (code === 'auth/user-not-found') {
+      throw new Error('No email account was found with that address.');
+    }
     throw new Error(mapFirebaseAuthError(err, 'password'));
   }
 }

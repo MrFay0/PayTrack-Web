@@ -2,19 +2,53 @@ import React, { useMemo, useState } from 'react';
 import type { Payslip } from '../types/payroll';
 import { formatCompactCurrency, formatCurrency } from '../lib/payroll';
 
+interface LiveTrendPoint {
+  monthOrder: number;
+  monthTitle: string;
+  netPayable: number;
+}
+
 interface SalaryTrendChartProps {
   payslips: Payslip[];
   currencySymbol: string;
+  liveCurrentPoint?: LiveTrendPoint | null;
+}
+
+interface ChartDatum {
+  monthOrder: number;
+  monthTitle: string;
+  netPayable: number;
+  isLiveEstimate: boolean;
 }
 
 export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
   payslips,
   currencySymbol,
+  liveCurrentPoint,
 }) => {
-  const ordered = useMemo(
-    () => [...payslips].sort((a, b) => a.monthOrder - b.monthOrder),
-    [payslips]
-  );
+  const ordered = useMemo<ChartDatum[]>(() => {
+    const saved: ChartDatum[] = payslips.map((p) => ({
+      monthOrder: p.monthOrder,
+      monthTitle: p.monthTitle,
+      netPayable: p.netPayable,
+      isLiveEstimate: false,
+    }));
+
+    if (
+      liveCurrentPoint &&
+      liveCurrentPoint.netPayable > 0 &&
+      !saved.some((s) => s.monthOrder === liveCurrentPoint.monthOrder)
+    ) {
+      saved.push({
+        monthOrder: liveCurrentPoint.monthOrder,
+        monthTitle: liveCurrentPoint.monthTitle,
+        netPayable: liveCurrentPoint.netPayable,
+        isLiveEstimate: true,
+      });
+    }
+
+    return saved.sort((a, b) => a.monthOrder - b.monthOrder);
+  }, [payslips, liveCurrentPoint]);
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
@@ -22,10 +56,10 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
     return (
       <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 p-6 text-center">
         <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-          No saved monthly payslips yet
+          No monthly pay data yet
         </p>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Save a month from the Calendar tab to plot your Net Pay trend over time.
+          Configure your salary or save a month from Calendar to plot your Net Pay trend over time.
         </p>
       </div>
     );
@@ -46,26 +80,27 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
   const rawMin = Math.min(...values);
   const rawMax = Math.max(...values);
   const spread = rawMax - rawMin;
-  const minVal = spread === 0 ? Math.max(0, rawMin * 0.85) : Math.max(0, rawMin - spread * 0.22);
+  const minVal =
+    spread === 0 ? Math.max(0, rawMin * 0.85) : Math.max(0, rawMin - spread * 0.22);
   const maxVal = spread === 0 ? rawMax * 1.15 + 100 : rawMax + spread * 0.18;
   const range = Math.max(1, maxVal - minVal);
 
   const plotHeight = height - padTop - padBottom;
   const plotWidth = width - padLeft - padRight;
 
-  const points = ordered.map((slip, idx) => {
+  const points = ordered.map((item, idx) => {
     const x =
       ordered.length === 1
         ? padLeft + plotWidth / 2
         : padLeft + (idx / (ordered.length - 1)) * plotWidth;
-    const y = padTop + (1 - (slip.netPayable - minVal) / range) * plotHeight;
-    const shortParts = slip.monthTitle.split(' ');
+    const y = padTop + (1 - (item.netPayable - minVal) / range) * plotHeight;
+    const shortParts = item.monthTitle.split(' ');
     const shortMonth = shortParts[0]?.slice(0, 3) || '';
     const shortYear = shortParts[1]?.slice(-2) || '';
     return {
       x,
       y,
-      slip,
+      item,
       label: shortYear ? `${shortMonth} '${shortYear}` : shortMonth,
     };
   });
@@ -101,10 +136,11 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
       <div className="flex items-baseline justify-between gap-4">
         <div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {selectedPoint.slip.monthTitle} · Net Pay
+            {selectedPoint.item.monthTitle} ·{' '}
+            {selectedPoint.item.isLiveEstimate ? 'Live Estimate' : 'Net Pay'}
           </p>
           <p className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {formatCurrency(selectedPoint.slip.netPayable, currencySymbol)}
+            {formatCurrency(selectedPoint.item.netPayable, currencySymbol)}
           </p>
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
@@ -173,17 +209,12 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
               (activeIndex === null && idx === points.length - 1);
             return (
               <g
-                key={pt.slip.monthOrder}
+                key={pt.item.monthOrder}
                 className="cursor-pointer"
                 onClick={() => setActiveIndex(idx)}
                 onMouseEnter={() => setActiveIndex(idx)}
               >
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={18}
-                  fill="transparent"
-                />
+                <circle cx={pt.x} cy={pt.y} r={18} fill="transparent" />
                 {isSelected && (
                   <circle
                     cx={pt.x}
@@ -197,6 +228,7 @@ export const SalaryTrendChart: React.FC<SalaryTrendChartProps> = ({
                   cx={pt.x}
                   cy={pt.y}
                   r={isSelected ? 4.5 : 3.5}
+                  strokeDasharray={pt.item.isLiveEstimate ? '2 2' : undefined}
                   className={
                     isSelected
                       ? 'fill-emerald-600 stroke-white dark:stroke-slate-900'

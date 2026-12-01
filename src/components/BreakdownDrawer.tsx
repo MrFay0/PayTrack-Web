@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { X, Trash2, Plus, ChevronLeft, FileText, TrendingUp, Layers } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  X,
+  Trash2,
+  Plus,
+  ChevronLeft,
+  FileText,
+  TrendingUp,
+  Layers,
+  CalendarDays,
+} from 'lucide-react';
 import type {
   CyclePayrollBreakdown,
   PayCycleInfo,
@@ -15,10 +24,11 @@ import {
 } from '../lib/payroll';
 import { SalaryTrendChart } from './SalaryTrendChart';
 
-type DrawerView = 'breakdown' | 'trend' | 'payslips';
+export type DrawerView = 'breakdown' | 'trend' | 'payslips';
 
 interface BreakdownDrawerProps {
   open: boolean;
+  initialView?: DrawerView;
   onClose: () => void;
   currentCycle: PayCycleInfo;
   currentBreakdown: CyclePayrollBreakdown;
@@ -26,10 +36,12 @@ interface BreakdownDrawerProps {
   payslips: Payslip[];
   onSaveManualPayslip: (slip: Payslip) => void;
   onDeletePayslip: (monthOrder: number) => void;
+  onOpenMonthInCalendar?: (monthOrder: number) => void;
 }
 
 export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
   open,
+  initialView = 'breakdown',
   onClose,
   currentCycle,
   currentBreakdown,
@@ -37,11 +49,36 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
   payslips,
   onSaveManualPayslip,
   onDeletePayslip,
+  onOpenMonthInCalendar,
 }) => {
-  const [view, setView] = useState<DrawerView>('breakdown');
+  const [view, setView] = useState<DrawerView>(initialView);
   const [inspectSlip, setInspectSlip] = useState<Payslip | null>(null);
   const [confirmDeleteMonth, setConfirmDeleteMonth] = useState<number | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setView(initialView);
+      setInspectSlip(null);
+      setConfirmDeleteMonth(null);
+      setShowAddForm(false);
+    }
+  }, [open, initialView]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (inspectSlip) {
+          setInspectSlip(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, inspectSlip, onClose]);
 
   // Manual past payslip form state
   const now = new Date();
@@ -373,32 +410,47 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 pb-safe">
           {inspectSlip ? (
-            renderBreakdownTable({
-              title: inspectSlip.monthTitle,
-              subtitle: `${formatRangeShort(inspectSlip.periodStart, inspectSlip.periodEnd)} · ${inspectSlip.cycleCalendarDays} days · ${inspectSlip.slipNumber}`,
-              basicSalary: inspectSlip.basicSalary,
-              houseRent: inspectSlip.houseRent,
-              medicalAllowance: inspectSlip.medicalAllowance,
-              otherAllowance: inspectSlip.otherAllowance,
-              attendanceBonus: inspectSlip.attendanceBonus,
-              otHours: inspectSlip.otHours,
-              otRate: inspectSlip.otRate,
-              otAmount: inspectSlip.otAmount,
-              transportAmount: inspectSlip.transportAmount,
-              foodAmount: inspectSlip.foodAmount,
-              grossEarnings: inspectSlip.grossEarnings,
-              absentDays: inspectSlip.absentDays,
-              absentDeduction: inspectSlip.absentDeduction,
-              taxDeduction: inspectSlip.taxDeduction,
-              fixedDeduction: inspectSlip.fixedDeduction,
-              totalDeductions: inspectSlip.totalDeductions,
-              netPayable: inspectSlip.netPayable,
-              workingDays: inspectSlip.workingDays,
-              weeklyOffDays: inspectSlip.weeklyOffDays,
-              holidayDays: inspectSlip.holidayDays,
-              cOffDays: inspectSlip.cOffDays,
-              lateDays: inspectSlip.lateDays,
-            })
+            <div className="space-y-5">
+              {renderBreakdownTable({
+                title: inspectSlip.monthTitle,
+                subtitle: `${formatRangeShort(inspectSlip.periodStart, inspectSlip.periodEnd)} · ${inspectSlip.cycleCalendarDays} days · ${inspectSlip.slipNumber}`,
+                basicSalary: inspectSlip.basicSalary,
+                houseRent: inspectSlip.houseRent,
+                medicalAllowance: inspectSlip.medicalAllowance,
+                otherAllowance: inspectSlip.otherAllowance,
+                attendanceBonus: inspectSlip.attendanceBonus,
+                otHours: inspectSlip.otHours,
+                otRate: inspectSlip.otRate,
+                otAmount: inspectSlip.otAmount,
+                transportAmount: inspectSlip.transportAmount,
+                foodAmount: inspectSlip.foodAmount,
+                grossEarnings: inspectSlip.grossEarnings,
+                absentDays: inspectSlip.absentDays,
+                absentDeduction: inspectSlip.absentDeduction,
+                taxDeduction: inspectSlip.taxDeduction,
+                fixedDeduction: inspectSlip.fixedDeduction,
+                totalDeductions: inspectSlip.totalDeductions,
+                netPayable: inspectSlip.netPayable,
+                workingDays: inspectSlip.workingDays,
+                weeklyOffDays: inspectSlip.weeklyOffDays,
+                holidayDays: inspectSlip.holidayDays,
+                cOffDays: inspectSlip.cOffDays,
+                lateDays: inspectSlip.lateDays,
+              })}
+              {onOpenMonthInCalendar && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenMonthInCalendar(inspectSlip.monthOrder);
+                    onClose();
+                  }}
+                  className="w-full min-h-[46px] px-4 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <CalendarDays className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                  <span>Open {inspectSlip.monthTitle} in Calendar</span>
+                </button>
+              )}
+            </div>
           ) : view === 'breakdown' ? (
             renderBreakdownTable({
               title: currentCycle.monthTitle,
@@ -429,12 +481,24 @@ export const BreakdownDrawer: React.FC<BreakdownDrawerProps> = ({
             })
           ) : view === 'trend' ? (
             <div className="space-y-6">
-              <SalaryTrendChart payslips={sortedPayslips} currencySymbol={symbol} />
+              <SalaryTrendChart
+                payslips={sortedPayslips}
+                currencySymbol={symbol}
+                liveCurrentPoint={
+                  currentBreakdown.netPayable > 0
+                    ? {
+                        monthOrder: currentCycle.monthOrder,
+                        monthTitle: currentCycle.monthTitle,
+                        netPayable: currentBreakdown.netPayable,
+                      }
+                    : null
+                }
+              />
               {sortedPayslips.length > 0 && (
                 <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
                   <div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Average Net Pay
+                      Average Saved Net
                     </p>
                     <p className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
                       {formatCurrency(avgNetPay, symbol)}

@@ -17,6 +17,7 @@ import {
 import type { SyncMetadata } from '../types/payroll';
 import { isFirebaseConfigured } from '../lib/firebase';
 import type { LocalAccount } from '../lib/localAuth';
+import { getAuthProviderLabel } from '../lib/uxHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface CloudTabProps {
@@ -103,12 +104,18 @@ export const CloudTab: React.FC<CloudTabProps> = ({
     localAccount?.displayName ||
     'PayTrack Account';
 
+  const providerLabel = getAuthProviderLabel(
+    user?.providerData?.map((p) => p.providerId) || [],
+    user?.email,
+    !user && Boolean(localAccount)
+  );
+
   const activeSubtitle = user
     ? user.email?.endsWith('@paytrack.app')
-      ? `@${user.email.replace(/@paytrack\.app$/, '')}`
-      : user.email || 'Cloud account'
+      ? `@${user.email.replace(/@paytrack\.app$/, '')} · ${providerLabel}`
+      : `${user.email || 'Signed in'} · ${providerLabel}`
     : localAccount
-      ? `${localAccount.email} · Offline device account`
+      ? `${localAccount.email} · ${providerLabel}`
       : '';
 
   return (
@@ -160,7 +167,7 @@ export const CloudTab: React.FC<CloudTabProps> = ({
                 type="button"
                 onClick={onSignOut}
                 aria-label="Sign out"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-700 shrink-0"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-700 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
               >
                 <LogOut className="w-4 h-4" />
               </button>
