@@ -153,8 +153,8 @@ service cloud.firestore {
 
     match /companies/{companyId} {
       // Non-PII public catalog of active companies for registration & live payroll policy sync
-      allow get: if isValidId(companyId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
+      allow get: if isValidId(companyId) && (isAdmin() || (resource != null && resource.data.isActive == true));
+      allow list: if isAdmin() || resource.data.isActive == true;
 
       allow create: if isAdmin() &&
                        isValidId(companyId) &&
@@ -192,9 +192,9 @@ service cloud.firestore {
     match /company_requests/{requestId} {
       allow get: if isValidId(requestId) &&
                     isSignedIn() &&
-                    (existing().requestedByUid == request.auth.uid || isAdmin());
+                    (isAdmin() || (resource != null && resource.data.requestedByUid == request.auth.uid));
       allow list: if isSignedIn() &&
-                     (existing().requestedByUid == request.auth.uid || isAdmin());
+                     (isAdmin() || resource.data.requestedByUid == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(requestId) &&
