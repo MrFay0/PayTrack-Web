@@ -30,7 +30,8 @@ export function isAdminUser(
 /**
  * Applies ONLY Admin-managed company-exclusive rules onto a user's PayrollConfig.
  * Strictly preserves all personal fields (Name, ID, Section, Designation, Pay Group,
- * Basic Salary, House Rent, Medical, Other Fixed Allowance, Tax/PF %, Fixed Deduction).
+ * Basic Salary, House Rent, Medical, Other Fixed Allowance, Attendance Bonus,
+ * Food/Breakfast Allowance, Tax/PF %, Fixed Deduction).
  */
 export function applyCompanyRulesToConfig(
   config: PayrollConfig,
@@ -48,9 +49,6 @@ export function applyCompanyRulesToConfig(
     absentRule: company.absentRule,
     transportMode: company.transportMode,
     transportRate: company.transportRate,
-    foodMode: company.foodMode,
-    foodRate: company.foodRate,
-    attendanceBonus: company.attendanceBonus,
     autoSyncBdHolidays: company.autoSyncBdHolidays,
     updatedAt: Date.now(),
   };
@@ -75,9 +73,6 @@ export function hasCompanyRuleChanges(
     config.absentRule !== company.absentRule ||
     config.transportMode !== company.transportMode ||
     config.transportRate !== company.transportRate ||
-    config.foodMode !== company.foodMode ||
-    config.foodRate !== company.foodRate ||
-    config.attendanceBonus !== company.attendanceBonus ||
     config.autoSyncBdHolidays !== company.autoSyncBdHolidays
   );
 }
@@ -394,8 +389,8 @@ const DEFAULT_LOCAL_DEV_COMPANIES: CompanyProfile[] = [
     transportMode: 'DAILY',
     transportRate: 30,
     foodMode: 'DAILY',
-    foodRate: 60,
-    attendanceBonus: 1000,
+    foodRate: 0,
+    attendanceBonus: 0,
     autoSyncBdHolidays: true,
     payGroups: ['Worker', 'Operator', 'Staff', 'Officer'],
     isActive: true,
@@ -413,9 +408,9 @@ const DEFAULT_LOCAL_DEV_COMPANIES: CompanyProfile[] = [
     absentRule: 'GROSS_30_DAYS',
     transportMode: 'MONTHLY',
     transportRate: 1500,
-    foodMode: 'MONTHLY',
-    foodRate: 2000,
-    attendanceBonus: 500,
+    foodMode: 'DAILY',
+    foodRate: 0,
+    attendanceBonus: 0,
     autoSyncBdHolidays: true,
     payGroups: ['Staff', 'Executive', 'Management'],
     isActive: true,

@@ -46,7 +46,7 @@ test('isAdminUser enforces exact admin email and email verification in cloud mod
   assert.equal(isAdminUser(ADMIN_EMAIL, false, true), true);
 });
 
-test('applyCompanyRulesToConfig updates company rules while preserving personal salary and profile', () => {
+test('applyCompanyRulesToConfig updates company rules while preserving personal salary, profile, food, and attendance bonus', () => {
   const base: PayrollConfig = {
     ...createDefaultConfig('Md. Rahim'),
     employeeId: 'EMP-204',
@@ -57,6 +57,9 @@ test('applyCompanyRulesToConfig updates company rules while preserving personal 
     houseRent: 7000,
     medicalAllowance: 1850,
     otherFixedAllowance: 500,
+    attendanceBonus: 0, // Contractual worker: 0 bonus
+    foodMode: 'DAILY',
+    foodRate: 0, // Contractual worker: 0 breakfast/food allowance
     taxPercent: 2.5,
     fixedDeduction: 150,
   };
@@ -70,11 +73,9 @@ test('applyCompanyRulesToConfig updates company rules while preserving personal 
   assert.equal(merged.weeklyOffDay, 'FRIDAY');
   assert.equal(merged.otDivisor, 104);
   assert.equal(merged.transportRate, 40);
-  assert.equal(merged.foodRate, 70);
-  assert.equal(merged.attendanceBonus, 1200);
   assert.equal(merged.autoSyncBdHolidays, true);
 
-  // Personal fields untouched
+  // User-managed fields (including Attendance Bonus & Food/Breakfast) untouched
   assert.equal(merged.employeeName, 'Md. Rahim');
   assert.equal(merged.employeeId, 'EMP-204');
   assert.equal(merged.section, 'Sewing Line 3');
@@ -84,14 +85,31 @@ test('applyCompanyRulesToConfig updates company rules while preserving personal 
   assert.equal(merged.houseRent, 7000);
   assert.equal(merged.medicalAllowance, 1850);
   assert.equal(merged.otherFixedAllowance, 500);
+  assert.equal(merged.attendanceBonus, 0);
+  assert.equal(merged.foodRate, 0);
+  assert.equal(merged.foodMode, 'DAILY');
   assert.equal(merged.taxPercent, 2.5);
   assert.equal(merged.fixedDeduction, 150);
+
+  // Permanent worker with personal bonus & food also keeps them when company updates
+  const permanentMerged = applyCompanyRulesToConfig(
+    { ...base, attendanceBonus: 1200, foodMode: 'DAILY', foodRate: 65 },
+    SAMPLE_COMPANY
+  );
+  assert.equal(permanentMerged.attendanceBonus, 1200);
+  assert.equal(permanentMerged.foodRate, 65);
 
   // No rule changes detected immediately after applying
   assert.equal(hasCompanyRuleChanges(merged, SAMPLE_COMPANY), false);
 
-  // Admin updates attendance bonus -> detected immediately
-  const updatedCompany = { ...SAMPLE_COMPANY, attendanceBonus: 1500 };
+  // Changing legacy foodRate/attendanceBonus on CompanyProfile does NOT trigger sync
+  assert.equal(
+    hasCompanyRuleChanges(merged, { ...SAMPLE_COMPANY, attendanceBonus: 2000, foodRate: 90 }),
+    false
+  );
+
+  // Admin updates transport rate -> detected immediately
+  const updatedCompany = { ...SAMPLE_COMPANY, transportRate: 55 };
   assert.equal(hasCompanyRuleChanges(merged, updatedCompany), true);
 });
 

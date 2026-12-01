@@ -204,9 +204,10 @@ export const AdminTab: React.FC<AdminTabProps> = ({
           absentRule: draft.absentRule,
           transportMode: draft.transportMode,
           transportRate: Math.max(0, draft.transportRate),
-          foodMode: draft.foodMode,
-          foodRate: Math.max(0, draft.foodRate),
-          attendanceBonus: Math.max(0, draft.attendanceBonus),
+          // Attendance bonus & food/breakfast are employee-managed; keep schema-valid defaults.
+          foodMode: 'DAILY',
+          foodRate: 0,
+          attendanceBonus: 0,
           autoSyncBdHolidays: draft.autoSyncBdHolidays,
           payGroups: parsePayGroupsInput(draft.payGroupsRaw),
           isActive: draft.isActive,
@@ -348,13 +349,7 @@ export const AdminTab: React.FC<AdminTabProps> = ({
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                       {t(lang, 'transport')}: {company.currencySymbol}
                       {company.transportRate}/
-                      {company.transportMode === 'MONTHLY' ? 'mo' : 'd'} ·{' '}
-                      {t(lang, 'food')}: {company.currencySymbol}
-                      {company.foodRate}/
-                      {company.foodMode === 'MONTHLY' ? 'mo' : 'd'}
-                      {company.attendanceBonus > 0
-                        ? ` · ${t(lang, 'attendanceBonus')}: ${company.currencySymbol}${company.attendanceBonus}`
-                        : ''}
+                      {company.transportMode === 'MONTHLY' ? 'mo' : 'd'}
                     </p>
                   </div>
 
@@ -730,9 +725,9 @@ export const AdminTab: React.FC<AdminTabProps> = ({
                 </div>
               </div>
 
-              {/* Transport, Food, Attendance Bonus */}
-              <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <div className="grid grid-cols-2 gap-3">
+              {/* Transport Allowance (Food/Breakfast & Attendance Bonus are user-side) */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   <BufferedNumberInput
                     label={`${t(lang, 'transport')} (${draft.currencySymbol}/${draft.transportMode === 'MONTHLY' ? 'mo' : 'day'})`}
                     value={draft.transportRate}
@@ -740,13 +735,6 @@ export const AdminTab: React.FC<AdminTabProps> = ({
                       setDraft((d) => ({ ...d, transportRate: v }))
                     }
                   />
-                  <BufferedNumberInput
-                    label={`${t(lang, 'food')} (${draft.currencySymbol}/${draft.foodMode === 'MONTHLY' ? 'mo' : 'day'})`}
-                    value={draft.foodRate}
-                    onChange={(v) => setDraft((d) => ({ ...d, foodRate: v }))}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
                     onClick={() =>
@@ -756,37 +744,17 @@ export const AdminTab: React.FC<AdminTabProps> = ({
                           d.transportMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
                       }))
                     }
-                    className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
                     {t(lang, 'transport')}:{' '}
                     {draft.transportMode === 'DAILY'
                       ? t(lang, 'perWorkingDay')
                       : t(lang, 'fixedMonthly')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((d) => ({
-                        ...d,
-                        foodMode: d.foodMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
-                      }))
-                    }
-                    className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                  >
-                    {t(lang, 'food')}:{' '}
-                    {draft.foodMode === 'DAILY'
-                      ? t(lang, 'perWorkingDay')
-                      : t(lang, 'fixedMonthly')}
-                  </button>
                 </div>
-
-                <BufferedNumberInput
-                  label={`${t(lang, 'attendanceBonus')} (${draft.currencySymbol})`}
-                  value={draft.attendanceBonus}
-                  onChange={(v) =>
-                    setDraft((d) => ({ ...d, attendanceBonus: v }))
-                  }
-                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t(lang, 'adminUserManagedNote')}
+                </p>
               </div>
 
               {/* BD Holidays Toggle & Pay Group Presets */}

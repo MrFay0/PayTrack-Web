@@ -399,6 +399,16 @@ export const EN_STRINGS = {
   companySavedToast: 'Company saved',
   employeeProfileHeading: 'Employee Profile',
   companyPayrollRules: 'Company Payroll Rules',
+  editButton: 'Edit',
+  saveChanges: 'Save Changes',
+  viewModeHint: 'Tap Edit to update your profile, salary, or personal allowances',
+  editingModeHint: 'Editing settings — tap Save Changes when done',
+  personalAllowancesHeading: 'Personal Allowances',
+  foodBreakfastLabel: 'Food / Breakfast',
+  userManagedAllowanceHint:
+    'Set to 0 if not applicable (e.g. contractual workers).',
+  adminUserManagedNote:
+    'Attendance bonus and food/breakfast allowance are set individually by each employee.',
 } as const;
 
 export type TranslationKey = keyof typeof EN_STRINGS;
@@ -725,6 +735,17 @@ const BN_STRINGS: Record<TranslationKey, string> = {
   companySavedToast: 'প্রতিষ্ঠান সেভ হয়েছে',
   employeeProfileHeading: 'কর্মীর প্রোফাইল',
   companyPayrollRules: 'প্রতিষ্ঠানের বেতন নিয়মাবলী',
+  editButton: 'সম্পাদনা',
+  saveChanges: 'পরিবর্তন সেভ করুন',
+  viewModeHint:
+    'প্রোফাইল, বেতন বা ব্যক্তিগত ভাতা পরিবর্তন করতে সম্পাদনা ট্যাপ করুন',
+  editingModeHint: 'সম্পাদনা চালু আছে — শেষ হলে পরিবর্তন সেভ করুন ট্যাপ করুন',
+  personalAllowancesHeading: 'ব্যক্তিগত ভাতা',
+  foodBreakfastLabel: 'খাবার / নাস্তা ভাতা',
+  userManagedAllowanceHint:
+    'প্রযোজ্য না হলে ০ রাখুন (যেমন: চুক্তিভিত্তিক কর্মী)।',
+  adminUserManagedNote:
+    'হাজিরা বোনাস ও খাবার/নাস্তা ভাতা প্রতিটি কর্মী নিজে সেট করেন।',
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {
