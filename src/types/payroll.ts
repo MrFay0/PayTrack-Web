@@ -15,10 +15,13 @@ export type AttendanceStatus =
   | 'LATE';
 
 export interface PayrollConfig {
+  companyId?: string; // Empty string '' = Custom Mode; non-empty = linked Admin CompanyProfile ID; undefined = legacy doc
   companyName: string;
   employeeName: string;
   employeeId: string;
+  section: string;
   designation: string;
+  payGroup: string;
   currencySymbol: string;
   basicSalary: number;
   houseRent: number;
@@ -38,6 +41,66 @@ export interface PayrollConfig {
   fixedDeduction: number;
   autoSyncBdHolidays: boolean;
   updatedAt: number;
+}
+
+export interface CompanyProfile {
+  id: string;
+  name: string;
+  currencySymbol: string;
+  cycleStartDay: number; // 1..28
+  weeklyOffDay: WeeklyOffDay;
+  otDivisor: number; // >0 for Basic/divisor, 0 for custom hourly rate
+  customOtRate: number;
+  absentRule: AbsentRule;
+  transportMode: AllowanceMode;
+  transportRate: number;
+  foodMode: AllowanceMode;
+  foodRate: number;
+  attendanceBonus: number;
+  autoSyncBdHolidays: boolean;
+  payGroups: string[];
+  isActive: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type CompanyRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface CompanyRequest {
+  id: string;
+  companyName: string;
+  suggestedCycleStartDay: number;
+  suggestedWeeklyOffDay: WeeklyOffDay;
+  note: string;
+  requestedByUid: string;
+  requestedByName: string;
+  status: CompanyRequestStatus;
+  linkedCompanyId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RegistrationCompanyChoice {
+  mode: 'listed' | 'custom';
+  company?: CompanyProfile;
+  customCompanyName?: string;
+  suggestedCycleStartDay?: number;
+  suggestedWeeklyOffDay?: WeeklyOffDay;
+  requestNote?: string;
+  submitRequest?: boolean;
+}
+
+export interface RegistrationEmployeeDetails {
+  employeeName: string;
+  employeeId: string;
+  section: string;
+  designation: string;
+  payGroup: string;
+}
+
+export interface RegistrationPayload {
+  companyChoice: RegistrationCompanyChoice;
+  employee: RegistrationEmployeeDetails;
 }
 
 export interface SalaryRevision {
@@ -166,5 +229,5 @@ export interface SyncMetadata {
   pendingDeletedMonths: number[];
 }
 
-export type AppTab = 'overview' | 'calendar' | 'config' | 'cloud';
+export type AppTab = 'overview' | 'calendar' | 'config' | 'cloud' | 'admin';
 export type AppLanguage = 'en' | 'bn';

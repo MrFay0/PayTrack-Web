@@ -22,19 +22,28 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  query,
   serverTimestamp,
   setDoc,
+  Timestamp,
+  updateDoc,
+  where,
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import type {
   AttendanceDay,
+  CompanyProfile,
+  CompanyRequest,
+  CompanyRequestStatus,
   PayrollConfig,
   Payslip,
+  WeeklyOffDay,
 } from '../types/payroll';
 import { getEffectiveOtRate } from './payroll';
 import { validateIdentifier, validatePassword } from './localAuth';
 import { validateResetEmail } from './uxHelpers';
+import { createCompanyRequestId, slugifyCompanyId } from './companies';
 
 export enum OperationType {
   CREATE = 'create',
@@ -155,6 +164,25 @@ if (isFirebaseConfigured && rawConfig) {
 
 export const auth = authInstance;
 export const db = dbInstance;
+
+export function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code || '') : '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : 'message' in error
+        ? String((error as { message?: unknown }).message || '')
+        : '';
+  return (
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    /missing or insufficient permissions/i.test(message)
+  );
+}
+
+const RULES_DEPLOY_REQUIRED_MSG =
+  'Firestore security rules for the Company Directory are not deployed to your Firebase project yet. Deploy firestore.rules in Firebase Console or via "firebase deploy --only firestore:rules".';
 
 function handleFirestoreError(
   error: unknown,
@@ -432,10 +460,13 @@ export async function pushDataToFirestore(
     );
     const configPayload: Record<string, unknown> = {
       userId: uid,
+      companyId: String(config.companyId || '').trim().slice(0, 100),
       companyName: String(config.companyName || '').slice(0, 100),
       employeeName: String(config.employeeName || '').slice(0, 100),
       employeeId: String(config.employeeId || '').slice(0, 60),
+      section: String(config.section || '').slice(0, 80),
       designation: String(config.designation || '').slice(0, 100),
+      payGroup: String(config.payGroup || '').slice(0, 80),
       currencySymbol: String(config.currencySymbol || '').trim().slice(0, 8) || '৳',
       basicSalary: safeNonNeg(config.basicSalary),
       houseRent: safeNonNeg(config.houseRent),
@@ -463,7 +494,20 @@ export async function pushDataToFirestore(
     } else {
       configPayload.createdAt = serverTimestamp();
     }
-    await setDoc(configRef, configPayload);
+    try {
+      await setDoc(configRef, configPayload);
+    } catch (writeErr) {
+      if (isPermissionDeniedError(writeErr)) {
+        // Backward-compatible retry if the remote Firebase project still runs legacy firestore.rules
+        const legacyPayload = { ...configPayload };
+        delete legacyPayload.companyId;
+        delete legacyPayload.section;
+        delete legacyPayload.payGroup;
+        await setDoc(configRef, legacyPayload);
+      } else {
+        throw writeErr;
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, configPath);
   }
@@ -592,10 +636,13 @@ export async function pullDataFromFirestore(
       const [tMode, fMode] = String(d.allowanceMode || 'DAILY|DAILY').split('|');
       restoredConfig = {
         ...fallbackConfig,
+        companyId: typeof d.companyId === 'string' ? d.companyId : undefined,
         companyName: String(d.companyName || fallbackConfig.companyName),
         employeeName: String(d.employeeName || ''),
         employeeId: String(d.employeeId || ''),
-        designation: String(d.designation || 'Employee'),
+        section: String(d.section || ''),
+        designation: String(d.designation || ''),
+        payGroup: String(d.payGroup || ''),
         currencySymbol: String(d.currencySymbol || '৳'),
         basicSalary: Number(d.basicSalary ?? fallbackConfig.basicSalary),
         houseRent: Number(d.houseRent ?? fallbackConfig.houseRent),
@@ -726,4 +773,329 @@ export async function pullDataFromFirestore(
     ),
     attendance,
   };
+}
+
+function timestampToMillis(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    'toMillis' in val &&
+    typeof (val as { toMillis?: unknown }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return Date.now();
+}
+
+export async function fetchCompaniesFromFirestore(
+  includeArchived = false
+): Promise<{ items: CompanyProfile[]; permissionDenied: boolean }> {
+  if (!db) return { items: [], permissionDenied: false };
+  const path = 'companies';
+  try {
+    const colRef = collection(db, path);
+    const q = includeArchived
+      ? colRef
+      : query(colRef, where('isActive', '==', true));
+    const snap = await getDocs(q);
+    const results: CompanyProfile[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      results.push({
+        id: docSnap.id,
+        name: String(d.name || '').trim(),
+        currencySymbol: String(d.currencySymbol || '৳').trim() || '৳',
+        cycleStartDay: Math.max(1, Math.min(28, Math.round(Number(d.cycleStartDay) || 1))),
+        weeklyOffDay:
+          d.weeklyOffDay === 'SATURDAY' || d.weeklyOffDay === 'SUNDAY'
+            ? d.weeklyOffDay
+            : 'FRIDAY',
+        otDivisor: safeNonNeg(d.otDivisor),
+        customOtRate: safeNonNeg(d.customOtRate),
+        absentRule:
+          d.absentRule === 'BASIC_30_DAYS' ||
+          d.absentRule === 'GROSS_CYCLE_DAYS' ||
+          d.absentRule === 'GROSS_30_DAYS'
+            ? d.absentRule
+            : 'BASIC_CYCLE_DAYS',
+        transportMode: d.transportMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY',
+        transportRate: safeNonNeg(d.transportRate),
+        foodMode: d.foodMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY',
+        foodRate: safeNonNeg(d.foodRate),
+        attendanceBonus: safeNonNeg(d.attendanceBonus),
+        autoSyncBdHolidays: Boolean(d.autoSyncBdHolidays),
+        payGroups: Array.isArray(d.payGroups)
+          ? d.payGroups
+              .map((g) => String(g || '').trim().slice(0, 40))
+              .filter(Boolean)
+              .slice(0, 20)
+          : [],
+        isActive: d.isActive !== false,
+        createdAt: timestampToMillis(d.createdAt),
+        updatedAt: timestampToMillis(d.updatedAt),
+      });
+    });
+    return {
+      items: results.sort((a, b) => a.name.localeCompare(b.name)),
+      permissionDenied: false,
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return { items: [], permissionDenied: true };
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCompanyToFirestore(
+  input: Omit<CompanyProfile, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+): Promise<CompanyProfile> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+  const companyId = input.id?.trim() || slugifyCompanyId(input.name);
+  const path = `companies/${companyId}`;
+  try {
+    const ref = doc(db, 'companies', companyId);
+    const existingSnap = await getDoc(ref);
+    const cleanName = input.name.trim().slice(0, 100);
+    if (cleanName.length < 2) {
+      throw new Error('Company name must be at least 2 characters.');
+    }
+    const cleanPayGroups = (input.payGroups || [])
+      .map((g) => String(g || '').trim().slice(0, 40))
+      .filter(Boolean)
+      .slice(0, 20);
+    const cycleStartDay = Math.max(
+      1,
+      Math.min(28, Math.round(safeNonNeg(input.cycleStartDay) || 1))
+    );
+    const payload: Record<string, unknown> = {
+      name: cleanName,
+      currencySymbol: String(input.currencySymbol || '').trim().slice(0, 8) || '৳',
+      cycleStartDay,
+      weeklyOffDay: VALID_WEEKLY_OFF.has(input.weeklyOffDay)
+        ? input.weeklyOffDay
+        : 'FRIDAY',
+      otDivisor: safeNonNeg(input.otDivisor),
+      customOtRate: safeNonNeg(input.customOtRate),
+      absentRule: VALID_ABSENT_RULES.has(input.absentRule)
+        ? input.absentRule
+        : 'BASIC_CYCLE_DAYS',
+      transportMode: input.transportMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY',
+      transportRate: safeNonNeg(input.transportRate),
+      foodMode: input.foodMode === 'MONTHLY' ? 'MONTHLY' : 'DAILY',
+      foodRate: safeNonNeg(input.foodRate),
+      attendanceBonus: safeNonNeg(input.attendanceBonus),
+      autoSyncBdHolidays: Boolean(input.autoSyncBdHolidays),
+      payGroups: cleanPayGroups,
+      isActive: input.isActive !== false,
+      updatedAt: serverTimestamp(),
+      createdAt:
+        existingSnap.exists() && existingSnap.data().createdAt
+          ? existingSnap.data().createdAt
+          : serverTimestamp(),
+    };
+    await setDoc(ref, payload);
+    const now = Date.now();
+    return {
+      id: companyId,
+      name: cleanName,
+      currencySymbol: String(payload.currencySymbol),
+      cycleStartDay,
+      weeklyOffDay: payload.weeklyOffDay as WeeklyOffDay,
+      otDivisor: Number(payload.otDivisor),
+      customOtRate: Number(payload.customOtRate),
+      absentRule: payload.absentRule as CompanyProfile['absentRule'],
+      transportMode: payload.transportMode as CompanyProfile['transportMode'],
+      transportRate: Number(payload.transportRate),
+      foodMode: payload.foodMode as CompanyProfile['foodMode'],
+      foodRate: Number(payload.foodRate),
+      attendanceBonus: Number(payload.attendanceBonus),
+      autoSyncBdHolidays: Boolean(payload.autoSyncBdHolidays),
+      payGroups: cleanPayGroups,
+      isActive: Boolean(payload.isActive),
+      createdAt: existingSnap.exists()
+        ? timestampToMillis(existingSnap.data().createdAt)
+        : now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(RULES_DEPLOY_REQUIRED_MSG);
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCompanyFromFirestore(companyId: string): Promise<void> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+  const path = `companies/${companyId}`;
+  try {
+    await deleteDoc(doc(db, 'companies', companyId));
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(RULES_DEPLOY_REQUIRED_MSG);
+    }
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchCompanyRequestsFromFirestore(options: {
+  isAdmin: boolean;
+  uid?: string;
+}): Promise<{ items: CompanyRequest[]; permissionDenied: boolean }> {
+  if (!db) return { items: [], permissionDenied: false };
+  const path = 'company_requests';
+  try {
+    const colRef = collection(db, path);
+    const q = options.isAdmin
+      ? colRef
+      : options.uid
+        ? query(colRef, where('requestedByUid', '==', options.uid))
+        : null;
+    if (!q) return { items: [], permissionDenied: false };
+    const snap = await getDocs(q);
+    const results: CompanyRequest[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      results.push({
+        id: docSnap.id,
+        companyName: String(d.companyName || '').trim(),
+        suggestedCycleStartDay: Math.max(
+          1,
+          Math.min(28, Math.round(Number(d.suggestedCycleStartDay) || 1))
+        ),
+        suggestedWeeklyOffDay:
+          d.suggestedWeeklyOffDay === 'SATURDAY' || d.suggestedWeeklyOffDay === 'SUNDAY'
+            ? d.suggestedWeeklyOffDay
+            : 'FRIDAY',
+        note: String(d.note || ''),
+        requestedByUid: String(d.requestedByUid || ''),
+        requestedByName: String(d.requestedByName || ''),
+        status:
+          d.status === 'APPROVED' || d.status === 'REJECTED' ? d.status : 'PENDING',
+        linkedCompanyId: String(d.linkedCompanyId || ''),
+        createdAt: timestampToMillis(d.createdAt),
+        updatedAt: timestampToMillis(d.updatedAt),
+      });
+    });
+    return {
+      items: results.sort((a, b) => b.createdAt - a.createdAt),
+      permissionDenied: false,
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return { items: [], permissionDenied: true };
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function submitCompanyRequestToFirestore(input: {
+  companyName: string;
+  suggestedCycleStartDay: number;
+  suggestedWeeklyOffDay: WeeklyOffDay;
+  note: string;
+  requestedByUid: string;
+  requestedByName: string;
+}): Promise<CompanyRequest> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+  const requestId = createCompanyRequestId();
+  const path = `company_requests/${requestId}`;
+  try {
+    const cleanName = input.companyName.trim().slice(0, 100);
+    if (cleanName.length < 2) {
+      throw new Error('Company name must be at least 2 characters.');
+    }
+    const suggestedCycleStartDay = Math.max(
+      1,
+      Math.min(28, Math.round(safeNonNeg(input.suggestedCycleStartDay) || 1))
+    );
+    const suggestedWeeklyOffDay: WeeklyOffDay = VALID_WEEKLY_OFF.has(
+      input.suggestedWeeklyOffDay
+    )
+      ? input.suggestedWeeklyOffDay
+      : 'FRIDAY';
+    const note = String(input.note || '').trim().slice(0, 400);
+    const requestedByName = String(input.requestedByName || '').trim().slice(0, 100);
+
+    await setDoc(doc(db, 'company_requests', requestId), {
+      companyName: cleanName,
+      suggestedCycleStartDay,
+      suggestedWeeklyOffDay,
+      note,
+      requestedByUid: input.requestedByUid,
+      requestedByName,
+      status: 'PENDING',
+      linkedCompanyId: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const now = Date.now();
+    return {
+      id: requestId,
+      companyName: cleanName,
+      suggestedCycleStartDay,
+      suggestedWeeklyOffDay,
+      note,
+      requestedByUid: input.requestedByUid,
+      requestedByName,
+      status: 'PENDING',
+      linkedCompanyId: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(RULES_DEPLOY_REQUIRED_MSG);
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCompanyRequestStatusInFirestore(
+  requestId: string,
+  status: CompanyRequestStatus,
+  linkedCompanyId = ''
+): Promise<void> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+  const path = `company_requests/${requestId}`;
+  try {
+    await updateDoc(doc(db, 'company_requests', requestId), {
+      status,
+      linkedCompanyId: String(linkedCompanyId || '').slice(0, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(RULES_DEPLOY_REQUIRED_MSG);
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCompanyRequestInFirestore(
+  requestId: string
+): Promise<void> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+  const path = `company_requests/${requestId}`;
+  try {
+    await deleteDoc(doc(db, 'company_requests', requestId));
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(RULES_DEPLOY_REQUIRED_MSG);
+    }
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }

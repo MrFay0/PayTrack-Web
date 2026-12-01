@@ -35,7 +35,11 @@ interface CloudTabProps {
   onSignInGoogle: () => void;
   onSignInApple: () => void;
   onSignInPassword: (identifier: string, password: string) => Promise<void>;
-  onRegisterPassword: (identifier: string, password: string) => Promise<void>;
+  onRegisterPassword: (
+    identifier: string,
+    password: string,
+    registration?: import('../types/payroll').RegistrationPayload
+  ) => Promise<void>;
   onSignOut: () => void;
   onSyncNow: () => void;
   onRestoreFromCloud: () => void;

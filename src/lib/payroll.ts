@@ -526,10 +526,13 @@ export function buildPayslipFromBreakdown(
 
 export function createDefaultConfig(employeeName = ''): PayrollConfig {
   return {
+    companyId: '',
     companyName: '',
     employeeName,
     employeeId: '',
+    section: '',
     designation: '',
+    payGroup: '',
     currencySymbol: '৳',
     basicSalary: 0,
     houseRent: 0,

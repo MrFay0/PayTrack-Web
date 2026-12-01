@@ -6,10 +6,13 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "companyId": { "type": "string", "description": "Optional Admin-managed CompanyProfile document ID (empty for Custom Mode)" },
         "companyName": { "type": "string", "description": "Employer or organization name" },
         "employeeName": { "type": "string", "description": "Employee full name" },
         "employeeId": { "type": "string", "description": "Employee ID or badge code" },
+        "section": { "type": "string", "description": "Optional department, line, or section" },
         "designation": { "type": "string", "description": "Job title, department, or grade" },
+        "payGroup": { "type": "string", "description": "Optional pay group or worker grade (e.g., Worker, Staff, Officer)" },
         "currencySymbol": { "type": "string", "description": "Preferred currency symbol such as ৳, $, €, £, ₹" },
         "basicSalary": { "type": "number", "description": "Monthly basic salary" },
         "houseRent": { "type": "number", "description": "Monthly house rent allowance" },
@@ -59,6 +62,106 @@
         "absentRule",
         "taxPercent",
         "fixedDeduction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyProfile": {
+      "title": "CompanyProfile",
+      "description": "Admin-managed employer payroll policy preset (non-PII catalog readable during registration and synced live for connected users).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Official company name" },
+        "currencySymbol": { "type": "string", "description": "Company payroll currency symbol" },
+        "cycleStartDay": { "type": "integer", "description": "Day of month pay cycle starts (1..28)" },
+        "weeklyOffDay": {
+          "type": "string",
+          "enum": ["FRIDAY", "SATURDAY", "SUNDAY"],
+          "description": "Company weekly rest day"
+        },
+        "otDivisor": { "type": "number", "description": "OT auto divisor (>0 for Basic/divisor, 0 for custom hourly rate)" },
+        "customOtRate": { "type": "number", "description": "Fixed hourly OT rate when otDivisor is 0" },
+        "absentRule": {
+          "type": "string",
+          "enum": ["BASIC_CYCLE_DAYS", "BASIC_30_DAYS", "GROSS_CYCLE_DAYS", "GROSS_30_DAYS"],
+          "description": "Absent deduction rule"
+        },
+        "transportMode": {
+          "type": "string",
+          "enum": ["DAILY", "MONTHLY"],
+          "description": "Transport allowance billing mode"
+        },
+        "transportRate": { "type": "number", "description": "Transport allowance amount" },
+        "foodMode": {
+          "type": "string",
+          "enum": ["DAILY", "MONTHLY"],
+          "description": "Food allowance billing mode"
+        },
+        "foodRate": { "type": "number", "description": "Food allowance amount" },
+        "attendanceBonus": { "type": "number", "description": "Perfect attendance monthly bonus" },
+        "autoSyncBdHolidays": { "type": "boolean", "description": "Whether Bangladesh public holidays apply automatically" },
+        "payGroups": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional standard pay group choices for employee registration"
+        },
+        "isActive": { "type": "boolean", "description": "Whether company is visible for new registrations" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "name",
+        "currencySymbol",
+        "cycleStartDay",
+        "weeklyOffDay",
+        "otDivisor",
+        "customOtRate",
+        "absentRule",
+        "transportMode",
+        "transportRate",
+        "foodMode",
+        "foodRate",
+        "attendanceBonus",
+        "autoSyncBdHolidays",
+        "payGroups",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyRequest": {
+      "title": "CompanyRequest",
+      "description": "User-submitted request to add an unlisted company to the Admin-managed PayTrack directory.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "description": "Requested company name" },
+        "suggestedCycleStartDay": { "type": "integer", "description": "Suggested cycle start day (1..28)" },
+        "suggestedWeeklyOffDay": {
+          "type": "string",
+          "enum": ["FRIDAY", "SATURDAY", "SUNDAY"],
+          "description": "Suggested weekly off day"
+        },
+        "note": { "type": "string", "description": "Optional details about OT or allowance rules" },
+        "requestedByUid": { "type": "string", "description": "Requester Firebase Auth UID" },
+        "requestedByName": { "type": "string", "description": "Requester display name for Admin context" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Review status managed by Admin"
+        },
+        "linkedCompanyId": { "type": "string", "description": "Created CompanyProfile ID once approved" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on submission" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on review update" }
+      },
+      "required": [
+        "companyName",
+        "suggestedCycleStartDay",
+        "suggestedWeeklyOffDay",
+        "note",
+        "requestedByUid",
+        "requestedByName",
+        "status",
+        "linkedCompanyId",
         "createdAt",
         "updatedAt"
       ]
@@ -164,6 +267,14 @@
     }
   },
   "firestore": {
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyProfile" },
+      "description": "Admin-managed company directory containing non-PII payroll rule presets."
+    },
+    "/company_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CompanyRequest" },
+      "description": "User requests to add an unlisted company to the PayTrack directory."
+    },
     "/users/{userId}/config/{configId}": {
       "schema": { "$ref": "#/entities/CloudPayrollConfig" },
       "description": "Per-user customizable payroll, employer, salary structure, and deduction rules configuration."

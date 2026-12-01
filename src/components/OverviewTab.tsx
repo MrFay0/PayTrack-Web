@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, CalendarDays, Check, Minus, Plus, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Building2,
+  CalendarDays,
+  Check,
+  Lock,
+  Minus,
+  Plus,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type {
   AppLanguage,
   AttendanceDay,
   AttendanceStatus,
+  CompanyProfile,
   CyclePayrollBreakdown,
   GovtHoliday,
   PayCycleInfo,
@@ -18,6 +28,7 @@ import {
   PAYROLL_TEMPLATES,
   todayDateKey,
 } from '../lib/payroll';
+import { formatCompanyRuleSummary } from '../lib/companies';
 import { isSalaryUnconfigured } from '../lib/uxHelpers';
 import {
   formatCycleCountdownText,
@@ -35,6 +46,7 @@ interface OverviewTabProps {
   currentCycle: PayCycleInfo;
   currentBreakdown: CyclePayrollBreakdown;
   config: PayrollConfig;
+  linkedCompany: CompanyProfile | null;
   payslips: Payslip[];
   todayDay: AttendanceDay;
   todayHoliday?: GovtHoliday;
@@ -43,6 +55,7 @@ interface OverviewTabProps {
   onSaveAttendanceDay: (day: AttendanceDay) => void;
   onSaveConfig: (updated: PayrollConfig, options?: { silent?: boolean }) => void;
   onOpenBreakdown: (view?: DrawerView) => void;
+  onOpenCompanyPicker: () => void;
   onGoToCalendar: () => void;
   onGoToConfig: () => void;
 }
@@ -62,6 +75,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   currentCycle,
   currentBreakdown,
   config,
+  linkedCompany,
   payslips,
   todayDay,
   todayHoliday,
@@ -70,9 +84,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   onSaveAttendanceDay,
   onSaveConfig,
   onOpenBreakdown,
+  onOpenCompanyPicker,
   onGoToCalendar,
   onGoToConfig,
 }) => {
+  const isCompanyLocked = linkedCompany !== null;
   const symbol = config.currencySymbol;
   const savedCurrentSlip = payslips.find(
     (s) => s.monthOrder === currentCycle.monthOrder
@@ -99,6 +115,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   );
   const [quickSetupError, setQuickSetupError] = useState<string | null>(null);
 
+  // Keep quick-start company-derived defaults aligned if user switches company before setting salary
+  useEffect(() => {
+    setQuickCurrency(config.currencySymbol || '৳');
+    setQuickCycleStart(config.cycleStartDay || 1);
+    setQuickWeeklyOff(config.weeklyOffDay || 'FRIDAY');
+  }, [config.currencySymbol, config.cycleStartDay, config.weeklyOffDay]);
+
   // Quiet saved feedback indicator for Today Quick-Log
   const [justLogged, setJustLogged] = useState(false);
 
@@ -108,6 +131,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     return () => window.clearTimeout(tmr);
   }, [justLogged]);
 
+  const effectiveQuickCurrency = linkedCompany
+    ? linkedCompany.currencySymbol
+    : quickCurrency;
+
   const quickFixedTotal = getFixedGross({
     basicSalary: quickBasic,
     houseRent: quickHouseRent,
@@ -116,8 +143,12 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   });
   const quickAutoOt = getEffectiveOtRate({
     basicSalary: quickBasic,
-    otDivisor: config.otDivisor > 0 ? config.otDivisor : 104,
-    customOtRate: config.customOtRate,
+    otDivisor: linkedCompany
+      ? linkedCompany.otDivisor
+      : config.otDivisor > 0
+        ? config.otDivisor
+        : 104,
+    customOtRate: linkedCompany ? linkedCompany.customOtRate : config.customOtRate,
   });
 
   const handleQuickStartSave = (e: React.FormEvent) => {
@@ -129,13 +160,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     setQuickSetupError(null);
     onSaveConfig({
       ...config,
-      currencySymbol: quickCurrency,
+      currencySymbol: linkedCompany ? linkedCompany.currencySymbol : quickCurrency,
       basicSalary: quickBasic,
       houseRent: quickHouseRent,
       medicalAllowance: quickMedical,
-      cycleStartDay: quickCycleStart,
-      weeklyOffDay: quickWeeklyOff,
-      otDivisor: config.otDivisor > 0 ? config.otDivisor : 104,
+      cycleStartDay: linkedCompany ? linkedCompany.cycleStartDay : quickCycleStart,
+      weeklyOffDay: linkedCompany ? linkedCompany.weeklyOffDay : quickWeeklyOff,
+      otDivisor: linkedCompany
+        ? linkedCompany.otDivisor
+        : config.otDivisor > 0
+          ? config.otDivisor
+          : 104,
+      customOtRate: linkedCompany ? linkedCompany.customOtRate : config.customOtRate,
       updatedAt: Date.now(),
     });
   };
@@ -256,47 +292,91 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   {t(lang, 'quickStartSubtitle')}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {PAYROLL_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => applyQuickTemplate(tpl.id)}
-                    className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
-                  >
-                    {tpl.label}
-                  </button>
-                ))}
-              </div>
+              {!isCompanyLocked && (
+                <div className="flex flex-wrap gap-1.5">
+                  {PAYROLL_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyQuickTemplate(tpl.id)}
+                      className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Currency */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t(lang, 'currency')}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {CURRENCIES.map((sym) => (
-                  <button
-                    key={sym}
-                    type="button"
-                    onClick={() => setQuickCurrency(sym)}
-                    className={`min-h-[40px] px-3 rounded-xl font-mono text-xs font-semibold transition-colors border ${
-                      quickCurrency === sym
-                        ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {sym}
-                  </button>
-                ))}
+            {/* Linked Company Policy Strip (when locked) OR Custom Company link */}
+            {isCompanyLocked && linkedCompany ? (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Building2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 truncate">
+                      <span className="truncate">{linkedCompany.name}</span>
+                      <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate mt-0.5">
+                      {formatCompanyRuleSummary(linkedCompany, lang)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenCompanyPicker}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0 py-1"
+                >
+                  {t(lang, 'changeCompany')}
+                </button>
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    {config.companyName
+                      ? `${config.companyName} · ${t(lang, 'customModeLabel')}`
+                      : t(lang, 'customModeLabel')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenCompanyPicker}
+                    className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                  >
+                    {t(lang, 'selectCompany')}
+                  </button>
+                </div>
+
+                {/* Currency */}
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {t(lang, 'currency')}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CURRENCIES.map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        onClick={() => setQuickCurrency(sym)}
+                        className={`min-h-[40px] px-3 rounded-xl font-mono text-xs font-semibold transition-colors border ${
+                          quickCurrency === sym
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {sym}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Core Salary Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <BufferedNumberInput
-                label={`${t(lang, 'basicSalary')} (${quickCurrency})`}
+                label={`${t(lang, 'basicSalary')} (${effectiveQuickCurrency})`}
                 value={quickBasic}
                 onChange={(v) => {
                   setQuickBasic(v);
@@ -304,7 +384,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 }}
               />
               <BufferedNumberInput
-                label={`${t(lang, 'houseRent')} (${quickCurrency})`}
+                label={`${t(lang, 'houseRent')} (${effectiveQuickCurrency})`}
                 value={quickHouseRent}
                 onChange={(v) => {
                   setQuickHouseRent(v);
@@ -312,7 +392,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 }}
               />
               <BufferedNumberInput
-                label={`${t(lang, 'medical')} (${quickCurrency})`}
+                label={`${t(lang, 'medical')} (${effectiveQuickCurrency})`}
                 value={quickMedical}
                 onChange={(v) => {
                   setQuickMedical(v);
@@ -321,55 +401,57 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               />
             </div>
 
-            {/* Cycle & Weekly Off */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {t(lang, 'payCycle')}
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { day: 1, label: '1st–End' },
-                    { day: 26, label: '26th–25th' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.day}
-                      type="button"
-                      onClick={() => setQuickCycleStart(opt.day)}
-                      className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                        quickCycleStart === opt.day
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+            {/* Cycle & Weekly Off (only editable in Custom Mode) */}
+            {!isCompanyLocked && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {t(lang, 'payCycle')}
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { day: 1, label: '1st–End' },
+                      { day: 26, label: '26th–25th' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.day}
+                        type="button"
+                        onClick={() => setQuickCycleStart(opt.day)}
+                        className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                          quickCycleStart === opt.day
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {t(lang, 'weeklyOffDay')}
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['FRIDAY', 'SATURDAY', 'SUNDAY'] as WeeklyOffDay[]).map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setQuickWeeklyOff(val)}
-                      className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                        quickWeeklyOff === val
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {getWeeklyOffLabel(val, lang)}
-                    </button>
-                  ))}
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {t(lang, 'weeklyOffDay')}
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['FRIDAY', 'SATURDAY', 'SUNDAY'] as WeeklyOffDay[]).map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setQuickWeeklyOff(val)}
+                        className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                          quickWeeklyOff === val
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {getWeeklyOffLabel(val, lang)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* Live Preview & Submit */}
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -377,12 +459,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <span>
                   {t(lang, 'fixedLabel')}{' '}
                   <strong className="text-slate-900 dark:text-slate-100 font-semibold">
-                    {formatCurrency(quickFixedTotal, quickCurrency)}
+                    {formatCurrency(quickFixedTotal, effectiveQuickCurrency)}
                   </strong>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {t(lang, 'autoOtLabel')} {formatCurrency(quickAutoOt, quickCurrency)}/hr
+                  {t(lang, 'autoOtLabel')}{' '}
+                  {formatCurrency(quickAutoOt, effectiveQuickCurrency)}/hr
                 </span>
               </div>
 

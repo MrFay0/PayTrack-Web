@@ -9,6 +9,14 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'mrfay.fahim@gmail.com' &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -27,10 +35,13 @@ service cloud.firestore {
 
     function isValidConfigStrings(data, userId) {
       return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             (!('companyId' in data) || (data.companyId is string && data.companyId.size() <= 100)) &&
              data.companyName is string && data.companyName.size() <= 100 &&
              data.employeeName is string && data.employeeName.size() <= 100 &&
              data.employeeId is string && data.employeeId.size() <= 60 &&
+             (!('section' in data) || (data.section is string && data.section.size() <= 80)) &&
              data.designation is string && data.designation.size() <= 100 &&
+             (!('payGroup' in data) || (data.payGroup is string && data.payGroup.size() <= 80)) &&
              data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 8 &&
              data.allowanceMode is string && data.allowanceMode in ['DAILY|DAILY', 'DAILY|MONTHLY', 'MONTHLY|DAILY', 'MONTHLY|MONTHLY'] &&
              data.weeklyOffDay is string && data.weeklyOffDay in ['FRIDAY', 'SATURDAY', 'SUNDAY'] &&
@@ -56,6 +67,45 @@ service cloud.firestore {
 
     function isValidCloudPayrollConfig(data, userId) {
       return isValidConfigStrings(data, userId) && isValidConfigNumbers(data);
+    }
+
+    function isValidCompanyProfile(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 8 &&
+             data.cycleStartDay is int && data.cycleStartDay >= 1 && data.cycleStartDay <= 28 &&
+             data.weeklyOffDay is string && data.weeklyOffDay in ['FRIDAY', 'SATURDAY', 'SUNDAY'] &&
+             data.otDivisor is number && data.otDivisor >= 0 &&
+             data.customOtRate is number && data.customOtRate >= 0 &&
+             data.absentRule is string && data.absentRule in ['BASIC_CYCLE_DAYS', 'BASIC_30_DAYS', 'GROSS_CYCLE_DAYS', 'GROSS_30_DAYS'] &&
+             data.transportMode is string && data.transportMode in ['DAILY', 'MONTHLY'] &&
+             data.transportRate is number && data.transportRate >= 0 &&
+             data.foodMode is string && data.foodMode in ['DAILY', 'MONTHLY'] &&
+             data.foodRate is number && data.foodRate >= 0 &&
+             data.attendanceBonus is number && data.attendanceBonus >= 0 &&
+             data.autoSyncBdHolidays is bool &&
+             data.payGroups is list && data.payGroups.size() <= 20 &&
+             data.isActive is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCompanyRequestCreate(data) {
+      return data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 100 &&
+             data.suggestedCycleStartDay is int && data.suggestedCycleStartDay >= 1 && data.suggestedCycleStartDay <= 28 &&
+             data.suggestedWeeklyOffDay is string && data.suggestedWeeklyOffDay in ['FRIDAY', 'SATURDAY', 'SUNDAY'] &&
+             data.note is string && data.note.size() <= 400 &&
+             data.requestedByUid is string && data.requestedByUid == request.auth.uid && data.requestedByUid.size() <= 128 &&
+             data.requestedByName is string && data.requestedByName.size() <= 100 &&
+             data.status is string && data.status == 'PENDING' &&
+             data.linkedCompanyId is string && data.linkedCompanyId == '' &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCompanyRequestUpdate(data) {
+      return data.status is string && data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.linkedCompanyId is string && data.linkedCompanyId.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidCloudPayslip(data, userId) {
@@ -101,6 +151,77 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    match /companies/{companyId} {
+      // Non-PII public catalog of active companies for registration & live payroll policy sync
+      allow get: if isValidId(companyId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(companyId) &&
+                       incoming().keys().hasAll([
+                         'name', 'currencySymbol', 'cycleStartDay', 'weeklyOffDay',
+                         'otDivisor', 'customOtRate', 'absentRule',
+                         'transportMode', 'transportRate', 'foodMode', 'foodRate',
+                         'attendanceBonus', 'autoSyncBdHolidays', 'payGroups',
+                         'isActive', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'currencySymbol', 'cycleStartDay', 'weeklyOffDay',
+                         'otDivisor', 'customOtRate', 'absentRule',
+                         'transportMode', 'transportRate', 'foodMode', 'foodRate',
+                         'attendanceBonus', 'autoSyncBdHolidays', 'payGroups',
+                         'isActive', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCompanyProfile(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(companyId) &&
+                       isValidCompanyProfile(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'currencySymbol', 'cycleStartDay', 'weeklyOffDay',
+                         'otDivisor', 'customOtRate', 'absentRule',
+                         'transportMode', 'transportRate', 'foodMode', 'foodRate',
+                         'attendanceBonus', 'autoSyncBdHolidays', 'payGroups',
+                         'isActive', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(companyId);
+    }
+
+    match /company_requests/{requestId} {
+      allow get: if isValidId(requestId) &&
+                    isSignedIn() &&
+                    (existing().requestedByUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+                     (existing().requestedByUid == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().keys().hasAll([
+                         'companyName', 'suggestedCycleStartDay', 'suggestedWeeklyOffDay',
+                         'note', 'requestedByUid', 'requestedByName',
+                         'status', 'linkedCompanyId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'companyName', 'suggestedCycleStartDay', 'suggestedWeeklyOffDay',
+                         'note', 'requestedByUid', 'requestedByName',
+                         'status', 'linkedCompanyId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCompanyRequestCreate(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidCompanyRequestUpdate(incoming()) &&
+                       incoming().requestedByUid == existing().requestedByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'linkedCompanyId', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
     match /users/{userId}/config/{configId} {
       allow get: if isOwner(userId) && isValidId(configId);
       allow list: if isOwner(userId);
@@ -116,7 +237,8 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'companyName', 'employeeName', 'employeeId', 'designation',
+                         'userId', 'companyId', 'companyName', 'employeeName', 'employeeId',
+                         'section', 'designation', 'payGroup',
                          'currencySymbol', 'basicSalary', 'houseRent', 'medicalAllowance',
                          'otherAllowance', 'attendanceBonus', 'otRate', 'otDivisor',
                          'transportRate', 'foodRate', 'allowanceMode', 'cycleStartDay',
@@ -131,7 +253,8 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'companyName', 'employeeName', 'employeeId', 'designation',
+                         'companyId', 'companyName', 'employeeName', 'employeeId',
+                         'section', 'designation', 'payGroup',
                          'currencySymbol', 'basicSalary', 'houseRent', 'medicalAllowance',
                          'otherAllowance', 'attendanceBonus', 'otRate', 'otDivisor',
                          'transportRate', 'foodRate', 'allowanceMode', 'cycleStartDay',

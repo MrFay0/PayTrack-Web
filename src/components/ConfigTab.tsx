@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Building2,
   ChevronDown,
   ChevronUp,
+  Lock,
   TrendingUp,
   Trash2,
   RefreshCw,
@@ -10,6 +12,7 @@ import {
 import type {
   AbsentRule,
   AppLanguage,
+  CompanyProfile,
   PayrollConfig,
   SalaryRevision,
   WeeklyOffDay,
@@ -24,11 +27,17 @@ import {
   round2,
   shiftMonth,
 } from '../lib/payroll';
+import {
+  formatCompanyRuleSummary,
+  formatCycleStartShort,
+  getAbsentRuleShortLabel,
+} from '../lib/companies';
 import { getWeeklyOffLabel, t } from '../lib/i18n';
 import { BufferedNumberInput } from './BufferedNumberInput';
 
 interface ConfigTabProps {
   config: PayrollConfig;
+  linkedCompany: CompanyProfile | null;
   revisions: SalaryRevision[];
   holidayCount: number;
   holidaySyncStatus: string;
@@ -38,6 +47,8 @@ interface ConfigTabProps {
   onDeleteSalaryRevision: (effectiveMonthOrder: number) => void;
   onRefreshHolidays: () => void;
   onClearLocalRecords: () => void;
+  onOpenCompanyPicker: () => void;
+  onOpenRequestCompany: () => void;
 }
 
 const CURRENCIES = ['৳', '$', '€', '£', '₹', 'AED', 'SAR'];
@@ -49,6 +60,11 @@ function sanitizeConfigForSave(
   return {
     ...draft,
     companyName: draft.companyName.trim(),
+    employeeName: draft.employeeName.trim(),
+    employeeId: draft.employeeId.trim(),
+    section: draft.section.trim(),
+    designation: draft.designation.trim(),
+    payGroup: draft.payGroup.trim(),
     cycleStartDay: Math.max(1, Math.min(28, Math.round(draft.cycleStartDay || 1))),
     otDivisor: useAutoOt ? Math.max(1, draft.otDivisor || 104) : 0,
     taxPercent: Math.max(0, Math.min(60, draft.taxPercent || 0)),
@@ -58,6 +74,7 @@ function sanitizeConfigForSave(
 
 export const ConfigTab: React.FC<ConfigTabProps> = ({
   config,
+  linkedCompany,
   revisions,
   holidayCount,
   holidaySyncStatus,
@@ -67,7 +84,11 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   onDeleteSalaryRevision,
   onRefreshHolidays,
   onClearLocalRecords,
+  onOpenCompanyPicker,
+  onOpenRequestCompany,
 }) => {
+  const isCompanyLocked = linkedCompany !== null;
+
   const [form, setForm] = useState<PayrollConfig>(config);
   const [useAutoOt, setUseAutoOt] = useState(config.otDivisor > 0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -95,7 +116,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   const [raiseOther, setRaiseOther] = useState(config.otherFixedAllowance);
   const [raiseNote, setRaiseNote] = useState('Annual increment');
 
-  // Sync external config updates (e.g. cloud restore / JSON import) without clobbering active typing
+  // Sync external config updates (e.g. cloud restore / Admin company rule sync / company switch)
   useEffect(() => {
     if (
       config.updatedAt !== lastCommittedUpdatedAtRef.current &&
@@ -215,6 +236,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
     setShowRaiseModal(false);
   };
 
+  const presetPayGroups = linkedCompany?.payGroups || [];
+
   return (
     <div className="space-y-5">
       {/* Quiet Auto-Save Status Line */}
@@ -238,7 +261,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Card 1: Salary Structure & Scheduled Raises */}
+        {/* Card 1: Company, Employee Profile & Personal Salary Structure */}
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -249,45 +272,139 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <TextInput
-              label={t(lang, 'company')}
-              value={form.companyName}
-              placeholder={t(lang, 'optional')}
-              onChange={(v) => updateForm((f) => ({ ...f, companyName: v }))}
-            />
-            <TextInput
-              label={t(lang, 'yourName')}
-              value={form.employeeName}
-              placeholder={t(lang, 'optional')}
-              onChange={(v) => updateForm((f) => ({ ...f, employeeName: v }))}
-            />
+          {/* Company Selector Row */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Building2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t(lang, 'company')}
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {linkedCompany
+                      ? linkedCompany.name
+                      : form.companyName || t(lang, 'customModeLabel')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenCompanyPicker}
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+              >
+                {t(lang, 'changeCompany')}
+              </button>
+            </div>
+            {linkedCompany ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                {formatCompanyRuleSummary(linkedCompany, lang)}
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t(lang, 'customModeLabel')}
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenRequestCompany}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline py-0.5"
+                >
+                  {t(lang, 'requestMyCompany')}
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Currency selector */}
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t(lang, 'currency')}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {CURRENCIES.map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => updateForm((f) => ({ ...f, currencySymbol: sym }))}
-                  className={`min-h-[40px] px-3 rounded-xl font-mono text-xs font-semibold transition-colors border ${
-                    form.currencySymbol === sym
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {sym}
-                </button>
-              ))}
+          {/* Employee Profile (always editable) */}
+          <div className="space-y-3 pt-1">
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t(lang, 'employeeProfileHeading')}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <TextInput
+                label={t(lang, 'fullNameLabel')}
+                value={form.employeeName}
+                placeholder={t(lang, 'optional')}
+                onChange={(v) => updateForm((f) => ({ ...f, employeeName: v }))}
+              />
+              <TextInput
+                label={t(lang, 'employeeIdLabel')}
+                value={form.employeeId}
+                placeholder="e.g. EMP-1042"
+                mono
+                onChange={(v) => updateForm((f) => ({ ...f, employeeId: v }))}
+              />
+              <TextInput
+                label={t(lang, 'sectionLabel')}
+                value={form.section}
+                placeholder={lang === 'bn' ? 'যেমন: সুইং লাইন ৪' : 'e.g. Sewing Line 4'}
+                onChange={(v) => updateForm((f) => ({ ...f, section: v }))}
+              />
+              <TextInput
+                label={t(lang, 'designationLabel')}
+                value={form.designation}
+                placeholder={lang === 'bn' ? 'যেমন: সিনিয়র অপারেটর' : 'e.g. Senior Operator'}
+                onChange={(v) => updateForm((f) => ({ ...f, designation: v }))}
+              />
+            </div>
+
+            {/* Pay Group with quick company presets if available */}
+            <div className="space-y-1.5">
+              <TextInput
+                label={t(lang, 'payGroupLabel')}
+                value={form.payGroup}
+                placeholder={lang === 'bn' ? 'যেমন: ওয়ার্কার, স্টাফ' : 'e.g. Worker, Staff, Officer'}
+                onChange={(v) => updateForm((f) => ({ ...f, payGroup: v }))}
+              />
+              {presetPayGroups.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {presetPayGroups.map((grp) => (
+                    <button
+                      key={grp}
+                      type="button"
+                      onClick={() => updateForm((f) => ({ ...f, payGroup: grp }))}
+                      className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                        form.payGroup.trim() === grp
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {grp}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          {/* Currency selector (editable ONLY in Custom Mode) */}
+          {!isCompanyLocked && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {t(lang, 'currency')}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {CURRENCIES.map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => updateForm((f) => ({ ...f, currencySymbol: sym }))}
+                    className={`min-h-[40px] px-3 rounded-xl font-mono text-xs font-semibold transition-colors border ${
+                      form.currencySymbol === sym
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {sym}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Fixed Monthly Salary Inputs (always editable) */}
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
             <BufferedNumberInput
               label={`${t(lang, 'basicSalary')} (${form.currencySymbol})`}
               value={form.basicSalary}
@@ -373,181 +490,324 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
           </div>
         </section>
 
-        {/* Card 2: Pay Cycle & Overtime */}
-        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              {t(lang, 'payCycleAndOt')}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {t(lang, 'payCycleAndOtDesc')}
-            </p>
-          </div>
+        {/* Card 2: Locked Company Payroll Rules OR Custom Mode Pay Cycle & Overtime */}
+        {isCompanyLocked && linkedCompany ? (
+          <section
+            aria-label={t(lang, 'companyPayrollRules')}
+            className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    {t(lang, 'companyPayrollRules')}
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {t(lang, 'companyRulesLockedNote')}
+                </p>
+              </div>
+            </div>
 
-          {/* Cycle Start Day */}
-          <div className="space-y-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t(lang, 'payCycleStartDay')}
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => updateForm((f) => ({ ...f, cycleStartDay: 1 }))}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                  form.cycleStartDay === 1
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                1st–End
-              </button>
-              <button
-                type="button"
-                onClick={() => updateForm((f) => ({ ...f, cycleStartDay: 26 }))}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                  form.cycleStartDay === 26
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                26th–25th
-              </button>
-              <BufferedNumberInput
-                ariaLabel={t(lang, 'payCycleStartDay')}
-                value={form.cycleStartDay}
-                min={1}
-                max={28}
-                integer
-                onChange={(v) => updateForm((f) => ({ ...f, cycleStartDay: v }))}
-                inputClassName="w-full h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-center font-mono tabular-nums text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-b border-slate-100 dark:border-slate-800 text-sm">
+              <PolicyRow
+                label={t(lang, 'payCycle')}
+                value={formatCycleStartShort(linkedCompany.cycleStartDay, lang)}
+              />
+              <PolicyRow
+                label={t(lang, 'weeklyOffDay')}
+                value={getWeeklyOffLabel(linkedCompany.weeklyOffDay, lang)}
+              />
+              <PolicyRow
+                label={t(lang, 'overtimeRate')}
+                value={
+                  linkedCompany.otDivisor > 0
+                    ? `Basic ÷ ${linkedCompany.otDivisor} (${formatCurrency(
+                        liveEffectiveOt,
+                        linkedCompany.currencySymbol
+                      )}/hr)`
+                    : `${formatCurrency(
+                        linkedCompany.customOtRate,
+                        linkedCompany.currencySymbol
+                      )}/hr`
+                }
+                accent
+              />
+              <PolicyRow
+                label={t(lang, 'absentRuleLabel')}
+                value={getAbsentRuleShortLabel(linkedCompany.absentRule, lang)}
+              />
+              <PolicyRow
+                label={t(lang, 'currency')}
+                value={linkedCompany.currencySymbol}
+              />
+              <PolicyRow
+                label={t(lang, 'transport')}
+                value={
+                  linkedCompany.transportRate > 0
+                    ? `${formatCurrency(
+                        linkedCompany.transportRate,
+                        linkedCompany.currencySymbol
+                      )} · ${
+                        linkedCompany.transportMode === 'MONTHLY'
+                          ? t(lang, 'fixedMonthly')
+                          : t(lang, 'perWorkingDay')
+                      }`
+                    : '—'
+                }
+              />
+              <PolicyRow
+                label={t(lang, 'food')}
+                value={
+                  linkedCompany.foodRate > 0
+                    ? `${formatCurrency(
+                        linkedCompany.foodRate,
+                        linkedCompany.currencySymbol
+                      )} · ${
+                        linkedCompany.foodMode === 'MONTHLY'
+                          ? t(lang, 'fixedMonthly')
+                          : t(lang, 'perWorkingDay')
+                      }`
+                    : '—'
+                }
+              />
+              <PolicyRow
+                label={t(lang, 'attendanceBonus')}
+                value={
+                  linkedCompany.attendanceBonus > 0
+                    ? formatCurrency(
+                        linkedCompany.attendanceBonus,
+                        linkedCompany.currencySymbol
+                      )
+                    : '—'
+                }
+              />
+              <PolicyRow
+                label={t(lang, 'bdPublicHolidays')}
+                value={
+                  linkedCompany.autoSyncBdHolidays
+                    ? t(lang, 'bdHolidaysEnabled')
+                    : t(lang, 'bdHolidaysDisabled')
+                }
               />
             </div>
-          </div>
 
-          {/* Weekly Off Day */}
-          <div className="space-y-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t(lang, 'weeklyOffDay')}
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {(['FRIDAY', 'SATURDAY', 'SUNDAY'] as WeeklyOffDay[]).map((key) => (
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {linkedCompany.name}
+              </span>
+              <button
+                type="button"
+                onClick={onOpenCompanyPicker}
+                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                {t(lang, 'changeCompany')}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {t(lang, 'payCycleAndOt')}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {t(lang, 'customModeBannerNote')}
+              </p>
+            </div>
+
+            {/* Quiet Custom Mode Banner */}
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                {t(lang, 'customModeBannerTitle')}
+              </span>
+              <div className="flex items-center gap-2">
                 <button
-                  key={key}
                   type="button"
-                  onClick={() => updateForm((f) => ({ ...f, weeklyOffDay: key }))}
+                  onClick={onOpenCompanyPicker}
+                  className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline py-1"
+                >
+                  {t(lang, 'selectCompany')}
+                </button>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenRequestCompany}
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline py-1"
+                >
+                  {t(lang, 'requestMyCompany')}
+                </button>
+              </div>
+            </div>
+
+            {/* Cycle Start Day */}
+            <div className="space-y-2">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {t(lang, 'payCycleStartDay')}
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateForm((f) => ({ ...f, cycleStartDay: 1 }))}
                   className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                    form.weeklyOffDay === key
+                    form.cycleStartDay === 1
                       ? 'bg-emerald-600 text-white border-emerald-600'
                       : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  {getWeeklyOffLabel(key, lang)}
+                  1st–End
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => updateForm((f) => ({ ...f, cycleStartDay: 26 }))}
+                  className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                    form.cycleStartDay === 26
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  26th–25th
+                </button>
+                <BufferedNumberInput
+                  ariaLabel={t(lang, 'payCycleStartDay')}
+                  value={form.cycleStartDay}
+                  min={1}
+                  max={28}
+                  integer
+                  onChange={(v) => updateForm((f) => ({ ...f, cycleStartDay: v }))}
+                  inputClassName="w-full h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-center font-mono tabular-nums text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                />
+              </div>
             </div>
-          </div>
 
-          {/* OT Rate mode */}
-          <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center justify-between">
+            {/* Weekly Off Day */}
+            <div className="space-y-2">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t(lang, 'overtimeRate')}
+                {t(lang, 'weeklyOffDay')}
               </span>
-              <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                {formatCurrency(liveEffectiveOt, form.currencySymbol)}/hr
-              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {(['FRIDAY', 'SATURDAY', 'SUNDAY'] as WeeklyOffDay[]).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => updateForm((f) => ({ ...f, weeklyOffDay: key }))}
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                      form.weeklyOffDay === key
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {getWeeklyOffLabel(key, lang)}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  updateForm(
-                    (f) => ({
-                      ...f,
-                      otDivisor: f.otDivisor > 0 ? f.otDivisor : 104,
-                    }),
-                    true
-                  )
-                }
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                  useAutoOt
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {t(lang, 'autoOtLabel')} (÷{form.otDivisor || 104})
-              </button>
-              <button
-                type="button"
-                onClick={() => updateForm((f) => ({ ...f, otDivisor: 0 }), false)}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                  !useAutoOt
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {t(lang, 'customOtRate')}
-              </button>
-            </div>
+            {/* OT Rate mode */}
+            <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {t(lang, 'overtimeRate')}
+                </span>
+                <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  {formatCurrency(liveEffectiveOt, form.currencySymbol)}/hr
+                </span>
+              </div>
 
-            {useAutoOt ? (
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <BufferedNumberInput
-                    label={t(lang, 'divisor')}
-                    value={form.otDivisor || 104}
-                    min={1}
-                    integer
-                    onChange={(v) => updateForm((f) => ({ ...f, otDivisor: v }), true)}
-                  />
-                </div>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => updateForm((f) => ({ ...f, otDivisor: 104 }), true)}
-                  className={`min-h-[44px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
-                    form.otDivisor === 104
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  onClick={() =>
+                    updateForm(
+                      (f) => ({
+                        ...f,
+                        otDivisor: f.otDivisor > 0 ? f.otDivisor : 104,
+                      }),
+                      true
+                    )
+                  }
+                  className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                    useAutoOt
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  ÷104 (2×)
+                  {t(lang, 'autoOtLabel')} (÷{form.otDivisor || 104})
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateForm((f) => ({ ...f, otDivisor: 208 }), true)}
-                  className={`min-h-[44px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
-                    form.otDivisor === 208
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  onClick={() => updateForm((f) => ({ ...f, otDivisor: 0 }), false)}
+                  className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                    !useAutoOt
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  ÷208 (1×)
+                  {t(lang, 'customOtRate')}
                 </button>
               </div>
-            ) : (
-              <BufferedNumberInput
-                label={`${t(lang, 'hourlyOtRate')} (${form.currencySymbol}/hr)`}
-                value={form.customOtRate}
-                onChange={(v) => updateForm((f) => ({ ...f, customOtRate: v }), false)}
-              />
-            )}
-          </div>
 
-          {/* Transport & Food */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <BufferedNumberInput
-              label={`${t(lang, 'transport')} (${form.currencySymbol}/${form.transportMode === 'MONTHLY' ? 'mo' : 'day'})`}
-              value={form.transportRate}
-              onChange={(v) => updateForm((f) => ({ ...f, transportRate: v }))}
-            />
-            <BufferedNumberInput
-              label={`${t(lang, 'food')} (${form.currencySymbol}/${form.foodMode === 'MONTHLY' ? 'mo' : 'day'})`}
-              value={form.foodRate}
-              onChange={(v) => updateForm((f) => ({ ...f, foodRate: v }))}
-            />
-          </div>
-        </section>
+              {useAutoOt ? (
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <BufferedNumberInput
+                      label={t(lang, 'divisor')}
+                      value={form.otDivisor || 104}
+                      min={1}
+                      integer
+                      onChange={(v) => updateForm((f) => ({ ...f, otDivisor: v }), true)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updateForm((f) => ({ ...f, otDivisor: 104 }), true)}
+                    className={`min-h-[44px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
+                      form.otDivisor === 104
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ÷104 (2×)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateForm((f) => ({ ...f, otDivisor: 208 }), true)}
+                    className={`min-h-[44px] px-3 rounded-xl font-mono text-xs font-medium border whitespace-nowrap ${
+                      form.otDivisor === 208
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ÷208 (1×)
+                  </button>
+                </div>
+              ) : (
+                <BufferedNumberInput
+                  label={`${t(lang, 'hourlyOtRate')} (${form.currencySymbol}/hr)`}
+                  value={form.customOtRate}
+                  onChange={(v) => updateForm((f) => ({ ...f, customOtRate: v }), false)}
+                />
+              )}
+            </div>
+
+            {/* Transport & Food */}
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <BufferedNumberInput
+                label={`${t(lang, 'transport')} (${form.currencySymbol}/${form.transportMode === 'MONTHLY' ? 'mo' : 'day'})`}
+                value={form.transportRate}
+                onChange={(v) => updateForm((f) => ({ ...f, transportRate: v }))}
+              />
+              <BufferedNumberInput
+                label={`${t(lang, 'food')} (${form.currencySymbol}/${form.foodMode === 'MONTHLY' ? 'mo' : 'day'})`}
+                value={form.foodRate}
+                onChange={(v) => updateForm((f) => ({ ...f, foodRate: v }))}
+              />
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Collapsible More Settings */}
@@ -575,115 +835,115 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
 
         {showMore && (
           <div className="px-5 sm:px-6 pb-6 pt-2 space-y-6 border-t border-slate-100 dark:border-slate-800">
-            {/* Quick Templates */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t(lang, 'quickTemplates')}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {PAYROLL_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => {
-                      const next = tpl.apply(form);
-                      updateForm(() => next, next.otDivisor > 0);
-                    }}
-                    className="p-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {tpl.label}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {tpl.subtitle}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
+            {/* Custom-Mode-Only Payroll Rule Extras */}
+            {!isCompanyLocked && (
+              <>
+                <div className="space-y-2.5">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {t(lang, 'quickTemplates')}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {PAYROLL_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          const next = tpl.apply(form);
+                          updateForm(() => next, next.otDivisor > 0);
+                        }}
+                        className="p-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {tpl.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {tpl.subtitle}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            {/* Profile extras & Allowance modes */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <TextInput
-                label={t(lang, 'staffId')}
-                value={form.employeeId}
-                placeholder={t(lang, 'optional')}
-                onChange={(v) => updateForm((f) => ({ ...f, employeeId: v }))}
-              />
-              <TextInput
-                label={t(lang, 'roleTitle')}
-                value={form.designation}
-                placeholder={t(lang, 'optional')}
-                onChange={(v) => updateForm((f) => ({ ...f, designation: v }))}
-              />
-              <BufferedNumberInput
-                label={`${t(lang, 'attendanceBonus')} (${form.currencySymbol})`}
-                value={form.attendanceBonus}
-                onChange={(v) => updateForm((f) => ({ ...f, attendanceBonus: v }))}
-              />
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <BufferedNumberInput
+                    label={`${t(lang, 'attendanceBonus')} (${form.currencySymbol})`}
+                    value={form.attendanceBonus}
+                    onChange={(v) => updateForm((f) => ({ ...f, attendanceBonus: v }))}
+                  />
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateForm((f) => ({
+                          ...f,
+                          transportMode: f.transportMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
+                        }))
+                      }
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      {t(lang, 'transport')}:{' '}
+                      {form.transportMode === 'DAILY'
+                        ? t(lang, 'perWorkingDay')
+                        : t(lang, 'fixedMonthly')}
+                    </button>
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateForm((f) => ({
+                          ...f,
+                          foodMode: f.foodMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
+                        }))
+                      }
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      {t(lang, 'food')}:{' '}
+                      {form.foodMode === 'DAILY'
+                        ? t(lang, 'perWorkingDay')
+                        : t(lang, 'fixedMonthly')}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  updateForm((f) => ({
-                    ...f,
-                    transportMode: f.transportMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
-                  }))
-                }
-                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                {t(lang, 'transport')}:{' '}
-                {form.transportMode === 'DAILY'
-                  ? t(lang, 'perWorkingDay')
-                  : t(lang, 'fixedMonthly')}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  updateForm((f) => ({
-                    ...f,
-                    foodMode: f.foodMode === 'DAILY' ? 'MONTHLY' : 'DAILY',
-                  }))
-                }
-                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                {t(lang, 'food')}:{' '}
-                {form.foodMode === 'DAILY'
-                  ? t(lang, 'perWorkingDay')
-                  : t(lang, 'fixedMonthly')}
-              </button>
-            </div>
-
-            {/* Optional Deductions (quiet muted design) */}
-            <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            {/* Personal Deductions (always editable; Absent Rule shown only in Custom Mode) */}
+            <div
+              className={`space-y-3 ${
+                !isCompanyLocked
+                  ? 'pt-4 border-t border-slate-100 dark:border-slate-800'
+                  : ''
+              }`}
+            >
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 {t(lang, 'optionalDeductions')}
               </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {(
-                  [
-                    ['BASIC_CYCLE_DAYS', 'Basic ÷ Cycle'],
-                    ['BASIC_30_DAYS', 'Basic ÷ 30d'],
-                    ['GROSS_CYCLE_DAYS', 'Gross ÷ Cycle'],
-                    ['GROSS_30_DAYS', 'Gross ÷ 30d'],
-                  ] as [AbsentRule, string][]
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => updateForm((f) => ({ ...f, absentRule: key }))}
-                    className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
-                      form.absentRule === key
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              {!isCompanyLocked && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      'BASIC_CYCLE_DAYS',
+                      'BASIC_30_DAYS',
+                      'GROSS_CYCLE_DAYS',
+                      'GROSS_30_DAYS',
+                    ] as AbsentRule[]
+                  ).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => updateForm((f) => ({ ...f, absentRule: key }))}
+                      className={`min-h-[44px] px-2.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                        form.absentRule === key
+                          ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {getAbsentRuleShortLabel(key, lang)}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <BufferedNumberInput
                   label={`${t(lang, 'taxPf')} (%)`}
@@ -710,26 +970,31 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                     {holidayCount} offline Gazette dates cached · {holidaySyncStatus}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label={t(lang, 'bdPublicHolidays')}
-                  aria-checked={form.autoSyncBdHolidays}
-                  onClick={() =>
-                    updateForm((f) => ({ ...f, autoSyncBdHolidays: !f.autoSyncBdHolidays }))
-                  }
-                  className={`relative inline-flex h-7 w-12 shrink-0 rounded-full transition-colors ${
-                    form.autoSyncBdHolidays
-                      ? 'bg-emerald-600'
-                      : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform mt-1 ${
-                      form.autoSyncBdHolidays ? 'translate-x-6' : 'translate-x-1'
+                {!isCompanyLocked && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label={t(lang, 'bdPublicHolidays')}
+                    aria-checked={form.autoSyncBdHolidays}
+                    onClick={() =>
+                      updateForm((f) => ({
+                        ...f,
+                        autoSyncBdHolidays: !f.autoSyncBdHolidays,
+                      }))
+                    }
+                    className={`relative inline-flex h-7 w-12 shrink-0 rounded-full transition-colors ${
+                      form.autoSyncBdHolidays
+                        ? 'bg-emerald-600'
+                        : 'bg-slate-300 dark:bg-slate-700'
                     }`}
-                  />
-                </button>
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform mt-1 ${
+                        form.autoSyncBdHolidays ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -917,12 +1182,34 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   );
 };
 
+const PolicyRow: React.FC<{
+  label: string;
+  value: string;
+  accent?: boolean;
+}> = ({ label, value, accent = false }) => (
+  <div className="py-2.5 flex items-baseline justify-between gap-4">
+    <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+      {label}
+    </span>
+    <span
+      className={`text-xs font-mono tabular-nums text-right ${
+        accent
+          ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+          : 'font-medium text-slate-900 dark:text-slate-100'
+      }`}
+    >
+      {value}
+    </span>
+  </div>
+);
+
 const TextInput: React.FC<{
   label: string;
   value: string;
   placeholder?: string;
+  mono?: boolean;
   onChange: (val: string) => void;
-}> = ({ label, value, placeholder, onChange }) => (
+}> = ({ label, value, placeholder, mono = false, onChange }) => (
   <label className="block space-y-1">
     <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
       {label}
@@ -932,7 +1219,9 @@ const TextInput: React.FC<{
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+      className={`w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600 ${
+        mono ? 'font-mono' : ''
+      }`}
     />
   </label>
 );

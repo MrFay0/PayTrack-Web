@@ -18,7 +18,9 @@ export interface PrintablePayslipData {
   companyName: string;
   employeeName: string;
   employeeId: string;
+  section?: string;
   designation: string;
+  payGroup?: string;
   currencySymbol: string;
   workingDays: number;
   weeklyOffDays: number;
@@ -102,7 +104,7 @@ const ReceiptSheet: React.FC<{
       </div>
 
       {/* Employee & Cycle Metadata */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pb-4 border-b border-slate-200">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs pb-4 border-b border-slate-200">
         <div>
           <p className="text-slate-500">{t(lang, 'employee')}</p>
           <p className="mt-0.5 font-semibold text-slate-900">
@@ -116,9 +118,21 @@ const ReceiptSheet: React.FC<{
           </p>
         </div>
         <div>
+          <p className="text-slate-500">{t(lang, 'sectionLabel')}</p>
+          <p className="mt-0.5 font-medium text-slate-900">
+            {slip.section || '—'}
+          </p>
+        </div>
+        <div>
           <p className="text-slate-500">{t(lang, 'designation')}</p>
           <p className="mt-0.5 font-medium text-slate-900">
             {slip.designation || '—'}
+          </p>
+        </div>
+        <div>
+          <p className="text-slate-500">{t(lang, 'payGroupLabel')}</p>
+          <p className="mt-0.5 font-medium text-slate-900">
+            {slip.payGroup || '—'}
           </p>
         </div>
         <div>

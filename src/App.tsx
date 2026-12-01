@@ -5,6 +5,7 @@ import {
   CalendarDays,
   SlidersHorizontal,
   Cloud,
+  ShieldCheck,
   Sun,
   Moon,
   WifiOff,
@@ -15,13 +16,19 @@ import type {
   AppLanguage,
   AppTab,
   AttendanceDay,
+  CompanyProfile,
+  CompanyRequest,
   MonthlyAdjustment,
   PayrollConfig,
   Payslip,
+  RegistrationCompanyChoice,
+  RegistrationPayload,
   SalaryRevision,
+  WeeklyOffDay,
 } from './types/payroll';
 import {
   calculateCycleFromCalendar,
+  createDefaultConfig,
   currentCycleForToday,
   generateCycle,
   todayDateKey,
@@ -32,6 +39,22 @@ import {
   getOfflineBangladeshHolidays,
   refreshBangladeshHolidaysOnline,
 } from './lib/holidays';
+import {
+  applyCompanyRulesToConfig,
+  buildConfigFromRegistration,
+  createCompanyRequestId,
+  findLinkedCompany,
+  hasCompanyRuleChanges,
+  isAdminUser,
+  loadCachedCompanies,
+  loadLocalDevCompanies,
+  loadLocalDevRequests,
+  needsRegistrationCompletion,
+  saveCachedCompanies,
+  saveLocalDevCompanies,
+  saveLocalDevRequests,
+  slugifyCompanyId,
+} from './lib/companies';
 import {
   createEmptyAppData,
   deletePayslipFromIDB,
@@ -52,16 +75,21 @@ import {
   type LocalAppData,
 } from './lib/storage';
 import {
+  fetchCompaniesFromFirestore,
+  fetchCompanyRequestsFromFirestore,
   isFirebaseConfigured,
   pullDataFromFirestore,
   pushDataToFirestore,
   registerWithCredentials,
   resetPassword,
+  saveCompanyToFirestore,
   signInWithApple,
   signInWithCredentials,
   signInWithGoogle,
   signOutGoogle,
+  submitCompanyRequestToFirestore,
   subscribeAuth,
+  updateCompanyRequestStatusInFirestore,
 } from './lib/firebase';
 import {
   clearLocalSession,
@@ -73,10 +101,14 @@ import {
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AuthGate } from './components/AuthGate';
+import { OnboardingGate } from './components/OnboardingGate';
 import { OverviewTab } from './components/OverviewTab';
 import { CalendarTab } from './components/CalendarTab';
 import { ConfigTab } from './components/ConfigTab';
 import { CloudTab } from './components/CloudTab';
+import { AdminTab } from './components/AdminTab';
+import { CompanyPickerModal } from './components/CompanyPickerModal';
+import { RequestCompanyModal } from './components/RequestCompanyModal';
 import { BreakdownDrawer, type DrawerView } from './components/BreakdownDrawer';
 import {
   PrintablePayslip,
@@ -85,7 +117,7 @@ import {
 
 const THEME_STORAGE_KEY = 'paytrack_theme_v1';
 
-const TABS: {
+const BASE_TABS: {
   id: AppTab;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
@@ -109,6 +141,8 @@ export function App() {
   const [calendarTargetMonth, setCalendarTargetMonth] = useState<number | null>(null);
   const [privacyHidden, setPrivacyHidden] = useState(false);
   const [printSlip, setPrintSlip] = useState<PrintablePayslipData | null>(null);
+  const [companyPickerOpen, setCompanyPickerOpen] = useState(false);
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
 
   // Language state (English / Bangla), persisted locally
   const [lang, setLang] = useState<AppLanguage>(() => {
@@ -144,11 +178,40 @@ export function App() {
   const activeAccountIdRef = useRef<string | null>(activeAccountId);
   activeAccountIdRef.current = activeAccountId;
 
+  const activeEmail = user?.email ?? localAccount?.email ?? '';
+  const isAdmin = useMemo(
+    () => isAdminUser(activeEmail, user?.emailVerified, !useFirebaseAuth),
+    [activeEmail, user?.emailVerified, useFirebaseAuth]
+  );
+
   const activeDisplayName =
     user?.displayName ||
     (user?.email ? user.email.replace(/@paytrack\.app$/, '') : '') ||
     localAccount?.displayName ||
     '';
+
+  const visibleTabs = useMemo(
+    () =>
+      isAdmin
+        ? [...BASE_TABS, { id: 'admin' as AppTab, icon: ShieldCheck }]
+        : BASE_TABS,
+    [isAdmin]
+  );
+
+  useEffect(() => {
+    if (activeTab === 'admin' && !isAdmin) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, isAdmin]);
+
+  // Admin-managed Companies Directory & Company Requests
+  const [companies, setCompanies] = useState<CompanyProfile[]>(() =>
+    useFirebaseAuth ? loadCachedCompanies() : loadLocalDevCompanies()
+  );
+  const [companyRequests, setCompanyRequests] = useState<CompanyRequest[]>(() =>
+    useFirebaseAuth ? [] : loadLocalDevRequests()
+  );
+  const [companyRulesDeployNeeded, setCompanyRulesDeployNeeded] = useState(false);
 
   // Account-isolated offline-first state
   const [data, setData] = useState<LocalAppData>(() =>
@@ -159,6 +222,11 @@ export function App() {
   const dataRef = useRef(data);
   dataRef.current = data;
 
+  const [accountHydrated, setAccountHydrated] = useState<boolean>(false);
+  const [initialCloudPullDone, setInitialCloudPullDone] = useState<boolean>(
+    () => !useFirebaseAuth
+  );
+
   const [holidaySyncStatus, setHolidaySyncStatus] = useState('Offline Gazette');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -167,6 +235,7 @@ export function App() {
   const [cloudStatus, setCloudStatus] = useState<string | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const pulledUidRef = useRef<string | null>(null);
+  const lastAutoSyncedCompanyStampRef = useRef<string>('');
 
   // Dark / Light theme state
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -205,8 +274,8 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 2600);
-    return () => window.clearTimeout(t);
+    const tmr = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(tmr);
   }, [toast]);
 
   // Subscribe to Firebase Auth when configured
@@ -221,31 +290,99 @@ export function App() {
     });
   }, [useFirebaseAuth]);
 
+  // Refresh Companies directory (public active companies even before login; all companies for Admin)
+  const refreshCompaniesCatalog = useCallback(async () => {
+    if (!useFirebaseAuth) {
+      setCompanies(loadLocalDevCompanies());
+      setCompanyRulesDeployNeeded(false);
+      return;
+    }
+    if (!isOnline) return;
+    try {
+      const result = await fetchCompaniesFromFirestore(isAdmin);
+      if (result.permissionDenied) {
+        setCompanyRulesDeployNeeded(true);
+        return;
+      }
+      setCompanyRulesDeployNeeded(false);
+      setCompanies(result.items);
+      saveCachedCompanies(result.items);
+    } catch {
+      // Keep cached companies when offline
+    }
+  }, [isAdmin, isOnline, useFirebaseAuth]);
+
+  useEffect(() => {
+    void refreshCompaniesCatalog();
+  }, [refreshCompaniesCatalog]);
+
+  // Refresh Company Requests (Admin sees all; employee sees their own)
+  const refreshCompanyRequests = useCallback(async () => {
+    if (!activeAccountId) {
+      setCompanyRequests([]);
+      return;
+    }
+    if (!useFirebaseAuth) {
+      const all = loadLocalDevRequests();
+      setCompanyRequests(
+        isAdmin ? all : all.filter((r) => r.requestedByUid === activeAccountId)
+      );
+      return;
+    }
+    if (!user || !isOnline) return;
+    try {
+      const result = await fetchCompanyRequestsFromFirestore({
+        isAdmin,
+        uid: user.uid,
+      });
+      if (result.permissionDenied) {
+        setCompanyRulesDeployNeeded(true);
+        return;
+      }
+      setCompanyRequests(result.items);
+    } catch {
+      // Ignore quietly offline
+    }
+  }, [activeAccountId, isAdmin, isOnline, useFirebaseAuth, user]);
+
+  useEffect(() => {
+    void refreshCompanyRequests();
+  }, [refreshCompanyRequests]);
+
   // Load isolated per-account storage whenever activeAccountId changes
   useEffect(() => {
     if (!activeAccountId) {
       setData(createEmptyAppData());
+      setAccountHydrated(false);
+      setInitialCloudPullDone(!useFirebaseAuth);
       setBreakdownOpen(false);
       setActiveTab('overview');
       setCloudStatus(null);
       pulledUidRef.current = null;
+      lastAutoSyncedCompanyStampRef.current = '';
       return;
     }
 
     let mounted = true;
+    setAccountHydrated(false);
+    if (!useFirebaseAuth) {
+      setInitialCloudPullDone(true);
+    }
+
     const instant = loadInstantSnapshot(activeAccountId, activeDisplayName);
     setData(instant);
 
     void hydrateFromIndexedDB(activeAccountId, activeDisplayName).then((hydrated) => {
       if (mounted && activeAccountIdRef.current === activeAccountId) {
         setData(hydrated);
+        setAccountHydrated(true);
       }
     });
 
     return () => {
       mounted = false;
     };
-  }, [activeAccountId, activeDisplayName]);
+  }, [activeAccountId, activeDisplayName, useFirebaseAuth]);
 
   // Update per-account local snapshot helper
   const updateData = useCallback((updater: (prev: LocalAppData) => LocalAppData) => {
@@ -356,9 +493,15 @@ export function App() {
 
   // Automatic background initial pull for a freshly signed-in Firebase account
   useEffect(() => {
-    if (!isFirebaseConfigured || !user || !isOnline) return;
-    if (pulledUidRef.current === user.uid) return;
-    if (data.syncMeta.hasPendingChanges) return;
+    if (!useFirebaseAuth || !user) return;
+    if (!isOnline || data.syncMeta.hasPendingChanges) {
+      setInitialCloudPullDone(true);
+      return;
+    }
+    if (pulledUidRef.current === user.uid) {
+      setInitialCloudPullDone(true);
+      return;
+    }
 
     pulledUidRef.current = user.uid;
     let active = true;
@@ -394,13 +537,17 @@ export function App() {
         }
       } catch {
         // Silent background pull; user stays fully functional offline
+      } finally {
+        if (active && activeAccountIdRef.current === user.uid) {
+          setInitialCloudPullDone(true);
+        }
       }
     })();
 
     return () => {
       active = false;
     };
-  }, [user, isOnline, data.syncMeta.hasPendingChanges, updateData]);
+  }, [useFirebaseAuth, user, isOnline, data.syncMeta.hasPendingChanges, updateData]);
 
   // Automatic background sync when signed in & online with pending changes
   useEffect(() => {
@@ -415,6 +562,52 @@ export function App() {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
   }, [user, isOnline, data.syncMeta.hasPendingChanges, runCloudPush]);
+
+  // Resolve Admin-managed linked company & auto-update live cycle rules (never mutates past payslips)
+  const linkedCompany = useMemo(
+    () => findLinkedCompany(data.config, companies),
+    [data.config, companies]
+  );
+
+  // Handlers
+  const handleSaveConfig = useCallback(
+    (updated: PayrollConfig, options?: { silent?: boolean }) => {
+      const scopeId = activeAccountIdRef.current;
+      if (!scopeId) return;
+      updateData((prev) => {
+        const syncMeta = { ...prev.syncMeta, hasPendingChanges: true };
+        void persistConfigToIDB(scopeId, updated);
+        void persistSyncMetaToIDB(scopeId, syncMeta);
+        return { ...prev, config: updated, syncMeta };
+      });
+      if (!options?.silent) {
+        showToast('Settings saved offline');
+      }
+    },
+    [showToast, updateData]
+  );
+
+  useEffect(() => {
+    if (!activeAccountId || !accountHydrated || !linkedCompany) return;
+    if (!hasCompanyRuleChanges(data.config, linkedCompany)) return;
+
+    const stamp = `${linkedCompany.id}:${linkedCompany.updatedAt}`;
+    const updated = applyCompanyRulesToConfig(data.config, linkedCompany);
+    handleSaveConfig(updated, { silent: true });
+
+    if (lastAutoSyncedCompanyStampRef.current !== stamp) {
+      lastAutoSyncedCompanyStampRef.current = stamp;
+      showToast(t(lang, 'companyRulesSyncedToast'));
+    }
+  }, [
+    activeAccountId,
+    accountHydrated,
+    linkedCompany,
+    data.config,
+    handleSaveConfig,
+    lang,
+    showToast,
+  ]);
 
   // Current month cycle & live calculation for Overview
   const currentCycle = useMemo(() => {
@@ -467,22 +660,260 @@ export function App() {
     setActiveTab('calendar');
   }, []);
 
-  // Handlers
-  const handleSaveConfig = useCallback(
-    (updated: PayrollConfig, options?: { silent?: boolean }) => {
-      const scopeId = activeAccountIdRef.current;
-      if (!scopeId) return;
-      updateData((prev) => {
-        const syncMeta = { ...prev.syncMeta, hasPendingChanges: true };
-        void persistConfigToIDB(scopeId, updated);
-        void persistSyncMetaToIDB(scopeId, syncMeta);
-        return { ...prev, config: updated, syncMeta };
-      });
-      if (!options?.silent) {
-        showToast('Settings saved offline');
+  // Company Request submission helper (works in both Firebase and Local Dev mode)
+  const submitCompanyRequestForAccount = useCallback(
+    async (
+      account: { uid: string; email: string; displayName: string },
+      input: {
+        companyName: string;
+        suggestedCycleStartDay: number;
+        suggestedWeeklyOffDay: WeeklyOffDay;
+        note: string;
+      }
+    ) => {
+      const now = Date.now();
+      const request: CompanyRequest = {
+        id: createCompanyRequestId(),
+        companyName: input.companyName.trim().slice(0, 100),
+        suggestedCycleStartDay: Math.max(
+          1,
+          Math.min(28, Math.round(input.suggestedCycleStartDay || 1))
+        ),
+        suggestedWeeklyOffDay: input.suggestedWeeklyOffDay || 'FRIDAY',
+        note: input.note.trim().slice(0, 400),
+        requestedByUid: account.uid,
+        requestedByName: account.displayName.slice(0, 100),
+        status: 'PENDING',
+        linkedCompanyId: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (useFirebaseAuth) {
+        if (!isOnline) {
+          throw new Error('Reconnect to the internet to submit a company request.');
+        }
+        await submitCompanyRequestToFirestore(request);
+        setCompanyRequests((prev) => [request, ...prev]);
+      } else {
+        const all = [request, ...loadLocalDevRequests()];
+        saveLocalDevRequests(all);
+        setCompanyRequests(
+          isAdmin ? all : all.filter((r) => r.requestedByUid === account.uid)
+        );
       }
     },
-    [showToast, updateData]
+    [isAdmin, isOnline, useFirebaseAuth]
+  );
+
+  const handleSubmitCompanyRequest = useCallback(
+    async (input: {
+      companyName: string;
+      suggestedCycleStartDay: number;
+      suggestedWeeklyOffDay: WeeklyOffDay;
+      note: string;
+    }) => {
+      const uid = activeAccountIdRef.current;
+      if (!uid) return;
+      await submitCompanyRequestForAccount(
+        {
+          uid,
+          email: activeEmail,
+          displayName: dataRef.current.config.employeeName || activeDisplayName,
+        },
+        input
+      );
+      showToast(t(lang, 'requestSubmitted'));
+    },
+    [
+      activeDisplayName,
+      activeEmail,
+      lang,
+      showToast,
+      submitCompanyRequestForAccount,
+    ]
+  );
+
+  const handleSelectListedCompany = useCallback(
+    (company: CompanyProfile) => {
+      const updated = applyCompanyRulesToConfig(dataRef.current.config, company);
+      lastAutoSyncedCompanyStampRef.current = `${company.id}:${company.updatedAt}`;
+      handleSaveConfig(updated, { silent: true });
+      showToast(`${company.name}`);
+    },
+    [handleSaveConfig, showToast]
+  );
+
+  const handleSelectCustomCompany = useCallback(
+    (choice: RegistrationCompanyChoice) => {
+      const updated: PayrollConfig = {
+        ...dataRef.current.config,
+        companyId: '',
+        companyName: (choice.customCompanyName || '').trim().slice(0, 100),
+        cycleStartDay: Math.max(
+          1,
+          Math.min(
+            28,
+            Math.round(
+              choice.suggestedCycleStartDay || dataRef.current.config.cycleStartDay || 1
+            )
+          )
+        ),
+        weeklyOffDay:
+          choice.suggestedWeeklyOffDay ||
+          dataRef.current.config.weeklyOffDay ||
+          'FRIDAY',
+        updatedAt: Date.now(),
+      };
+      handleSaveConfig(updated, { silent: true });
+      showToast(t(lang, 'customModeLabel'));
+    },
+    [handleSaveConfig, lang, showToast]
+  );
+
+  // Admin CRUD Handlers
+  const handleAdminSaveCompany = useCallback(
+    async (
+      draft: Omit<CompanyProfile, 'id' | 'createdAt' | 'updatedAt'> & {
+        id?: string;
+      },
+      approvingRequestId?: string
+    ) => {
+      if (!isAdmin) return;
+      const existing = draft.id
+        ? companies.find((c) => c.id === draft.id)
+        : undefined;
+      const now = Date.now();
+      const profile: CompanyProfile = {
+        ...draft,
+        id: existing?.id || slugifyCompanyId(draft.name),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+
+      if (useFirebaseAuth) {
+        if (!isOnline) {
+          throw new Error('Reconnect to the internet to save company rules.');
+        }
+        await saveCompanyToFirestore(profile);
+        if (approvingRequestId) {
+          await updateCompanyRequestStatusInFirestore(
+            approvingRequestId,
+            'APPROVED',
+            profile.id
+          );
+        }
+        setCompanies((prev) => {
+          const next = [
+            profile,
+            ...prev.filter((c) => c.id !== profile.id),
+          ].sort((a, b) => a.name.localeCompare(b.name));
+          saveCachedCompanies(next);
+          return next;
+        });
+        if (approvingRequestId) {
+          setCompanyRequests((prev) =>
+            prev.map((r) =>
+              r.id === approvingRequestId
+                ? {
+                    ...r,
+                    status: 'APPROVED',
+                    linkedCompanyId: profile.id,
+                    updatedAt: now,
+                  }
+                : r
+            )
+          );
+        }
+      } else {
+        const nextCompanies = [
+          profile,
+          ...loadLocalDevCompanies().filter((c) => c.id !== profile.id),
+        ].sort((a, b) => a.name.localeCompare(b.name));
+        saveLocalDevCompanies(nextCompanies);
+        setCompanies(nextCompanies);
+
+        if (approvingRequestId) {
+          const nextRequests = loadLocalDevRequests().map((r) =>
+            r.id === approvingRequestId
+              ? {
+                  ...r,
+                  status: 'APPROVED' as const,
+                  linkedCompanyId: profile.id,
+                  updatedAt: now,
+                }
+              : r
+          );
+          saveLocalDevRequests(nextRequests);
+          setCompanyRequests(nextRequests);
+        }
+      }
+
+      showToast(t(lang, 'companySavedToast'));
+    },
+    [companies, isAdmin, isOnline, lang, showToast, useFirebaseAuth]
+  );
+
+  const handleAdminToggleArchiveCompany = useCallback(
+    async (company: CompanyProfile) => {
+      if (!isAdmin) return;
+      const updated: CompanyProfile = {
+        ...company,
+        isActive: !company.isActive,
+        updatedAt: Date.now(),
+      };
+      if (useFirebaseAuth) {
+        if (!isOnline) {
+          showToast('Offline — reconnect to update company status');
+          return;
+        }
+        await saveCompanyToFirestore(updated);
+        setCompanies((prev) => {
+          const next = prev.map((c) => (c.id === updated.id ? updated : c));
+          saveCachedCompanies(next);
+          return next;
+        });
+      } else {
+        const next = loadLocalDevCompanies().map((c) =>
+          c.id === updated.id ? updated : c
+        );
+        saveLocalDevCompanies(next);
+        setCompanies(next);
+      }
+      showToast(
+        updated.isActive ? t(lang, 'restoreCompany') : t(lang, 'archiveCompany')
+      );
+    },
+    [isAdmin, isOnline, lang, showToast, useFirebaseAuth]
+  );
+
+  const handleAdminDeclineRequest = useCallback(
+    async (requestId: string) => {
+      if (!isAdmin) return;
+      const now = Date.now();
+      if (useFirebaseAuth) {
+        if (!isOnline) {
+          showToast('Offline — reconnect to update request status');
+          return;
+        }
+        await updateCompanyRequestStatusInFirestore(requestId, 'REJECTED', '');
+        setCompanyRequests((prev) =>
+          prev.map((r) =>
+            r.id === requestId ? { ...r, status: 'REJECTED', updatedAt: now } : r
+          )
+        );
+      } else {
+        const next = loadLocalDevRequests().map((r) =>
+          r.id === requestId
+            ? { ...r, status: 'REJECTED' as const, updatedAt: now }
+            : r
+        );
+        saveLocalDevRequests(next);
+        setCompanyRequests(next);
+      }
+      showToast(t(lang, 'statusRejected'));
+    },
+    [isAdmin, isOnline, lang, showToast, useFirebaseAuth]
   );
 
   const handleSaveAttendanceDay = useCallback(
@@ -695,23 +1126,136 @@ export function App() {
   );
 
   const handleRegisterPassword = useCallback(
-    async (identifier: string, password: string) => {
+    async (
+      identifier: string,
+      password: string,
+      registration?: RegistrationPayload
+    ) => {
+      const persistRegistration = async (
+        scopeId: string,
+        email: string,
+        displayName: string
+      ) => {
+        if (!registration) return;
+        const baseConfig = createDefaultConfig(displayName);
+        const nextConfig = buildConfigFromRegistration(baseConfig, registration);
+        const empty = createEmptyAppData(displayName);
+        const nextData: LocalAppData = {
+          ...empty,
+          config: nextConfig,
+          syncMeta: {
+            ...empty.syncMeta,
+            hasPendingChanges: true,
+          },
+        };
+        saveInstantSnapshot(scopeId, nextData);
+        await persistConfigToIDB(scopeId, nextConfig);
+        await persistSyncMetaToIDB(scopeId, nextData.syncMeta);
+
+        if (
+          registration.companyChoice.mode === 'custom' &&
+          registration.companyChoice.submitRequest &&
+          registration.companyChoice.customCompanyName
+        ) {
+          try {
+            await submitCompanyRequestForAccount(
+              {
+                uid: scopeId,
+                email,
+                displayName:
+                  registration.employee.employeeName.trim() || displayName,
+              },
+              {
+                companyName: registration.companyChoice.customCompanyName,
+                suggestedCycleStartDay:
+                  registration.companyChoice.suggestedCycleStartDay || 1,
+                suggestedWeeklyOffDay:
+                  registration.companyChoice.suggestedWeeklyOffDay || 'FRIDAY',
+                note: registration.companyChoice.requestNote || '',
+              }
+            );
+          } catch {
+            // Do not fail registration if company request fails offline
+          }
+        }
+      };
+
       if (useFirebaseAuth) {
         const createdUser = await registerWithCredentials(identifier, password);
         clearLocalSession();
         setLocalAccount(null);
+        await persistRegistration(
+          createdUser.uid,
+          createdUser.email || '',
+          createdUser.displayName || ''
+        );
+        pulledUidRef.current = createdUser.uid;
+        setInitialCloudPullDone(true);
         setCloudStatus(
           `Account created for ${createdUser.displayName || createdUser.email}`
         );
         showToast('Account created');
       } else {
         const acc = await registerLocalAccount(identifier, password);
+        await persistRegistration(acc.id, acc.email, acc.displayName);
         setLocalAccount(acc);
         setCloudStatus(`Account created for ${acc.displayName}`);
         showToast(`Account created for ${acc.displayName}`);
       }
     },
-    [showToast, useFirebaseAuth]
+    [showToast, submitCompanyRequestForAccount, useFirebaseAuth]
+  );
+
+  const handleCompleteOnboarding = useCallback(
+    async (payload: RegistrationPayload) => {
+      const uid = activeAccountIdRef.current;
+      if (!uid) return;
+      const nextConfig = buildConfigFromRegistration(
+        dataRef.current.config,
+        payload
+      );
+      if (payload.companyChoice.mode === 'listed' && payload.companyChoice.company) {
+        lastAutoSyncedCompanyStampRef.current = `${payload.companyChoice.company.id}:${payload.companyChoice.company.updatedAt}`;
+      }
+      handleSaveConfig(nextConfig, { silent: true });
+
+      if (
+        payload.companyChoice.mode === 'custom' &&
+        payload.companyChoice.submitRequest &&
+        payload.companyChoice.customCompanyName
+      ) {
+        try {
+          await submitCompanyRequestForAccount(
+            {
+              uid,
+              email: activeEmail,
+              displayName:
+                payload.employee.employeeName.trim() || activeDisplayName,
+            },
+            {
+              companyName: payload.companyChoice.customCompanyName,
+              suggestedCycleStartDay:
+                payload.companyChoice.suggestedCycleStartDay || 1,
+              suggestedWeeklyOffDay:
+                payload.companyChoice.suggestedWeeklyOffDay || 'FRIDAY',
+              note: payload.companyChoice.requestNote || '',
+            }
+          );
+        } catch {
+          // Non-blocking
+        }
+      }
+
+      showToast(t(lang, 'savedLocally'));
+    },
+    [
+      activeDisplayName,
+      activeEmail,
+      handleSaveConfig,
+      lang,
+      showToast,
+      submitCompanyRequestForAccount,
+    ]
   );
 
   const handleResetPassword = useCallback(
@@ -734,12 +1278,17 @@ export function App() {
     clearLocalSession();
     setLocalAccount(null);
     setData(createEmptyAppData());
+    setAccountHydrated(false);
+    setInitialCloudPullDone(!useFirebaseAuth);
     setBreakdownOpen(false);
+    setCompanyPickerOpen(false);
+    setRequestModalOpen(false);
     setActiveTab('overview');
     setCloudStatus(null);
     pulledUidRef.current = null;
+    lastAutoSyncedCompanyStampRef.current = '';
     showToast('Signed out');
-  }, [showToast, user]);
+  }, [showToast, useFirebaseAuth, user]);
 
   const handleRestoreFromCloud = useCallback(async () => {
     if (!user || !isOnline) return;
@@ -876,6 +1425,7 @@ export function App() {
         isOnline={isOnline}
         darkMode={darkMode}
         lang={lang}
+        companies={companies}
         onToggleLanguage={toggleLanguage}
         onToggleDarkMode={() => setDarkMode((prev) => !prev)}
         onSignInGoogle={handleSignInGoogle}
@@ -886,6 +1436,45 @@ export function App() {
       />
     );
   }
+
+  // Wait briefly for initial Firestore pull on brand-new OAuth sign-in before deciding onboarding
+  const profileIncomplete = needsRegistrationCompletion(
+    data.config,
+    data.payslips.length,
+    isAdmin
+  );
+  if (useFirebaseAuth && !initialCloudPullDone && profileIncomplete) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <div className="text-center space-y-2">
+          <p className="text-lg font-bold tracking-tight">PayTrack</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t(lang, 'checkingAccount')}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory 2-step post-OAuth onboarding for first-time Google/Apple users
+  if (accountHydrated && initialCloudPullDone && profileIncomplete) {
+    return (
+      <OnboardingGate
+        companies={companies}
+        initialDisplayName={data.config.employeeName || activeDisplayName}
+        darkMode={darkMode}
+        lang={lang}
+        onToggleLanguage={toggleLanguage}
+        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+        onComplete={handleCompleteOnboarding}
+        onSignOut={() => void handleSignOut()}
+      />
+    );
+  }
+
+  const userOwnRequests = companyRequests.filter(
+    (r) => r.requestedByUid === activeAccountId
+  );
 
   return (
     <>
@@ -902,12 +1491,12 @@ export function App() {
               PayTrack
             </button>
 
-            {/* Zone 2: Desktop 4 clean text nav links */}
+            {/* Zone 2: Desktop clean text nav links (4 for users, 5 for Admin) */}
             <nav
               aria-label="Main navigation"
               className="hidden md:flex items-center gap-7 text-sm font-medium"
             >
-              {TABS.map((tab) => {
+              {visibleTabs.map((tab) => {
                 const active = activeTab === tab.id;
                 return (
                   <button
@@ -987,6 +1576,7 @@ export function App() {
               currentCycle={currentCycle}
               currentBreakdown={currentBreakdown}
               config={currentEffectiveConfig}
+              linkedCompany={linkedCompany}
               payslips={data.payslips}
               todayDay={todayDay}
               todayHoliday={data.holidays[todayKey]}
@@ -995,6 +1585,7 @@ export function App() {
               onSaveAttendanceDay={handleSaveAttendanceDay}
               onSaveConfig={handleSaveConfig}
               onOpenBreakdown={openBreakdown}
+              onOpenCompanyPicker={() => setCompanyPickerOpen(true)}
               onGoToCalendar={() => setActiveTab('calendar')}
               onGoToConfig={() => setActiveTab('config')}
             />
@@ -1023,6 +1614,7 @@ export function App() {
           {activeTab === 'config' && (
             <ConfigTab
               config={data.config}
+              linkedCompany={linkedCompany}
               revisions={data.revisions}
               holidayCount={Object.keys(data.holidays).length}
               holidaySyncStatus={holidaySyncStatus}
@@ -1034,6 +1626,8 @@ export function App() {
                 void ensureHolidaysForYear(new Date().getFullYear(), true)
               }
               onClearLocalRecords={handleClearLocalRecords}
+              onOpenCompanyPicker={() => setCompanyPickerOpen(true)}
+              onOpenRequestCompany={() => setRequestModalOpen(true)}
             />
           )}
 
@@ -1078,15 +1672,27 @@ export function App() {
               onImportJson={(file) => void handleImportJson(file)}
             />
           )}
+
+          {activeTab === 'admin' && isAdmin && (
+            <AdminTab
+              companies={companies}
+              requests={companyRequests}
+              lang={lang}
+              rulesDeployNeeded={companyRulesDeployNeeded}
+              onSaveCompany={handleAdminSaveCompany}
+              onToggleArchiveCompany={handleAdminToggleArchiveCompany}
+              onDeclineRequest={handleAdminDeclineRequest}
+            />
+          )}
         </main>
 
-        {/* Mobile Bottom 4-Tab Bar */}
+        {/* Mobile Bottom Tab Bar (4 for users, 5 for Admin) */}
         <nav
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
         >
-          <div className="grid grid-cols-4 h-15">
-            {TABS.map((tab) => {
+          <div className={isAdmin ? 'grid grid-cols-5 h-15' : 'grid grid-cols-4 h-15'}>
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
@@ -1127,6 +1733,31 @@ export function App() {
           onDeletePayslip={handleDeletePayslip}
           onOpenMonthInCalendar={handleOpenMonthInCalendar}
           onPrintPayslip={(slipData) => setPrintSlip(slipData)}
+        />
+
+        {/* Shared Company Picker Modal (Config / Overview) */}
+        <CompanyPickerModal
+          open={companyPickerOpen}
+          companies={companies}
+          selectedCompanyId={linkedCompany?.id}
+          initialCustomName={linkedCompany ? '' : data.config.companyName}
+          lang={lang}
+          onClose={() => setCompanyPickerOpen(false)}
+          onSelectListed={handleSelectListedCompany}
+          onSelectCustom={handleSelectCustomCompany}
+          onOpenRequestModal={() => setRequestModalOpen(true)}
+        />
+
+        {/* Request My Company Modal */}
+        <RequestCompanyModal
+          open={requestModalOpen}
+          lang={lang}
+          initialCompanyName={linkedCompany ? '' : data.config.companyName}
+          userRequests={userOwnRequests}
+          companies={companies}
+          onClose={() => setRequestModalOpen(false)}
+          onSubmitRequest={handleSubmitCompanyRequest}
+          onSelectApprovedCompany={handleSelectListedCompany}
         />
 
         {/* Quiet Toast Feedback */}
